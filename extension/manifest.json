@@ -9,10 +9,11 @@
     "activeTab",
     "bookmarks",
     "notifications",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
-    "http://localhost:5173/*",
+    "http://*/*",
     "https://*/*"
   ],
   "background": {

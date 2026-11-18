@@ -40,6 +40,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     
     await chrome.storage.local.set(updates)
+    chrome.runtime.sendMessage({ action: 'refreshCategories' }).catch(() => {})
     showMessage('设置已保存！', 'success')
   })
 
@@ -358,22 +359,64 @@ function showMessage(message, type = 'info') {
   }
 }
 
-// 动态拉取服务器上的最新分类
+// 动态拉取服务器上的最新分类（包含私有分类和自定义排序）
 async function loadCategories(apiUrl) {
   try {
-    const response = await fetch(`${apiUrl}/api/websites/read`)
-    if (response.ok) {
-      const data = await response.json()
+    const { userToken } = await chrome.storage.local.get(['userToken'])
+    const headers = {}
+    if (userToken) {
+      headers['Authorization'] = `Bearer ${userToken}`
+    }
+
+    const [websitesRes, syncRes] = await Promise.all([
+      fetch(`${apiUrl}/api/websites/read`, { headers, cache: 'no-store' }),
+      userToken
+        ? fetch(`${apiUrl}/api/sync/read`, { headers, cache: 'no-store' }).catch(() => null)
+        : Promise.resolve(null)
+    ])
+
+    if (websitesRes.ok) {
+      const data = await websitesRes.json()
+      let categoryOrder = []
+      if (syncRes && syncRes.ok) {
+        const syncData = await syncRes.json()
+        if (Array.isArray(syncData.categoryOrder)) {
+          categoryOrder = syncData.categoryOrder
+        }
+      }
+
       if (data.navItems) {
+        const rawCategories = data.navItems.map(group => group.category).filter(Boolean)
+        const hasFriendLinks = rawCategories.includes('友情链接')
+        const mainCategories = rawCategories.filter(cat => cat !== '友情链接')
+        if (userToken && !mainCategories.includes('私密')) {
+          mainCategories.push('私密')
+        }
+
+        let sortedCategories = mainCategories
+        if (categoryOrder.length > 0) {
+          const orderSet = new Set(categoryOrder)
+          const ordered = categoryOrder.filter(cat => mainCategories.includes(cat))
+          const remaining = mainCategories.filter(cat => !orderSet.has(cat))
+          sortedCategories = [...ordered, ...remaining]
+        }
+
         const select = document.getElementById('defaultCategory')
         select.innerHTML = '' // 清空旧列表
-        
-        data.navItems.forEach(group => {
+
+        sortedCategories.forEach(cat => {
           const opt = document.createElement('option')
-          opt.value = group.category
-          opt.textContent = group.category === '友情链接' ? '友情链接 ⭐' : group.category
+          opt.value = cat
+          opt.textContent = cat === '私密' ? '🔒 私密' : cat
           select.appendChild(opt)
         })
+
+        if (hasFriendLinks) {
+          const opt = document.createElement('option')
+          opt.value = '友情链接'
+          opt.textContent = '友情链接 ⭐'
+          select.appendChild(opt)
+        }
       }
     }
   } catch (error) {

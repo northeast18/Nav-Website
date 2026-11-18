@@ -209,84 +209,213 @@ function getIconUrl(url, iconUrl = '') {
   }
 }
 
-// 获取动态分类列表并更新右键菜单
-async function updateContextMenus() {
-  const { apiUrl } = await chrome.storage.local.get(['apiUrl'])
-  let categories = [
-    { id: 'AI工具', name: 'AI工具' },
-    { id: '云服务和服务器', name: '云服务和服务器' },
-    { id: '互联网工具', name: '互联网工具' },
-    { id: '娱乐', name: '娱乐' },
-    { id: '常用网站', name: '常用网站' },
-    { id: '邮箱和域名', name: '邮箱和域名' },
-    { id: '我的服务', name: '我的服务' },
-    { id: '私密', name: '私密' },
-    { id: '友情链接', name: '友情链接 ⭐' }
-  ]
+// 默认降级分类列表
+const FALLBACK_CATEGORIES = [
+  { id: 'AI工具', name: 'AI工具' },
+  { id: '云服务', name: '云服务' },
+  { id: '常用网站', name: '常用网站' },
+  { id: '开发工具', name: '开发工具' },
+  { id: '云存储', name: '云存储' },
+  { id: '互联网工具', name: '互联网工具' },
+  { id: '域名', name: '域名' },
+  { id: '邮箱', name: '邮箱' },
+  { id: '资源', name: '资源' },
+  { id: '娱乐', name: '娱乐' },
+  { id: '我的服务', name: '我的服务' },
+  { id: '私密', name: '私密' }
+]
 
-  if (apiUrl) {
-    try {
-      const response = await fetch(`${apiUrl}/api/websites/read`)
-      if (response.ok) {
-        const data = await response.json()
-        if (data.navItems && data.navItems.length > 0) {
-          categories = data.navItems.map(group => ({
-            id: group.category,
-            name: group.category === '友情链接' ? '友情链接 ⭐' : group.category
-          }))
-        }
-      }
-    } catch (error) {
-      console.error('获取分类失败:', error)
-    }
+let menuUpdateInFlight = null
+let lastCategoryRefreshAt = 0
+const CATEGORY_REFRESH_THROTTLE_MS = 15000
+
+/**
+ * 从服务端拉取与网页端一致的分类列表（含私有分类和自定义排序）
+ */
+async function fetchSyncedCategories() {
+  const { apiUrl, userToken } = await chrome.storage.local.get(['apiUrl', 'userToken'])
+  if (!apiUrl) {
+    return FALLBACK_CATEGORIES
   }
 
-  // 重新创建菜单
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'saveToNav',
-      title: '📌 收藏到导航网站',
-      contexts: ['page', 'link']
-    })
+  const headers = {}
+  if (userToken) {
+    headers['Authorization'] = `Bearer ${userToken}`
+  }
 
-    chrome.contextMenus.create({
-      id: 'quickSave',
-      parentId: 'saveToNav',
-      title: '⚡ 快速收藏（默认分类）',
-      contexts: ['page', 'link']
-    })
+  try {
+    const [websitesRes, syncRes] = await Promise.all([
+      fetch(`${apiUrl}/api/websites/read`, { headers, cache: 'no-store' }),
+      userToken
+        ? fetch(`${apiUrl}/api/sync/read`, { headers, cache: 'no-store' }).catch(() => null)
+        : Promise.resolve(null)
+    ])
 
-    chrome.contextMenus.create({
-      id: 'separator',
-      parentId: 'saveToNav',
-      type: 'separator',
-      contexts: ['page', 'link']
-    })
+    if (!websitesRes.ok) {
+      throw new Error(`HTTP ${websitesRes.status}`)
+    }
 
-    categories.forEach(category => {
-      chrome.contextMenus.create({
-        id: 'category-' + category.id,
-        parentId: 'saveToNav',
-        title: category.name,
-        contexts: ['page', 'link']
+    const websitesData = await websitesRes.json()
+    let categoryOrder = []
+    if (syncRes && syncRes.ok) {
+      const syncData = await syncRes.json()
+      if (Array.isArray(syncData.categoryOrder)) {
+        categoryOrder = syncData.categoryOrder
+      }
+    }
+
+    const rawCategories = Array.isArray(websitesData.navItems)
+      ? websitesData.navItems.map(group => group.category).filter(Boolean)
+      : []
+
+    if (rawCategories.length === 0) {
+      return FALLBACK_CATEGORIES
+    }
+
+    // 过滤掉友情链接（与网页端主分类栏一致），并在已登录时确保包含「私密」
+    const hasFriendLinks = rawCategories.includes('友情链接')
+    const mainCategories = rawCategories.filter(cat => cat !== '友情链接')
+    if (userToken && !mainCategories.includes('私密')) {
+      mainCategories.push('私密')
+    }
+
+    // 按照网页端的 categoryOrder 排序
+    let sortedCategories = mainCategories
+    if (categoryOrder.length > 0) {
+      const orderSet = new Set(categoryOrder)
+      const ordered = categoryOrder.filter(cat => mainCategories.includes(cat))
+      const remaining = mainCategories.filter(cat => !orderSet.has(cat))
+      sortedCategories = [...ordered, ...remaining]
+    }
+
+    const result = sortedCategories.map(cat => ({
+      id: cat,
+      name: cat === '私密' ? '🔒 私密' : cat
+    }))
+
+    if (hasFriendLinks) {
+      result.push({ id: '友情链接', name: '友情链接 ⭐', isFriendLink: true })
+    }
+
+    return result
+  } catch (error) {
+    console.error('获取分类失败:', error)
+    return FALLBACK_CATEGORIES
+  }
+}
+
+// 获取动态分类列表并更新右键菜单（串行化防止并发冲突）
+async function updateContextMenus() {
+  if (menuUpdateInFlight) {
+    return menuUpdateInFlight
+  }
+
+  menuUpdateInFlight = (async () => {
+    try {
+      const categories = await fetchSyncedCategories()
+      lastCategoryRefreshAt = Date.now()
+
+      await new Promise((resolve) => {
+        chrome.contextMenus.removeAll(() => {
+          chrome.contextMenus.create({
+            id: 'saveToNav',
+            title: '📌 收藏到导航网站',
+            contexts: ['page', 'link']
+          })
+
+          chrome.contextMenus.create({
+            id: 'quickSave',
+            parentId: 'saveToNav',
+            title: '⚡ 快速收藏（默认分类）',
+            contexts: ['page', 'link']
+          })
+
+          chrome.contextMenus.create({
+            id: 'separator',
+            parentId: 'saveToNav',
+            type: 'separator',
+            contexts: ['page', 'link']
+          })
+
+          const mainCats = categories.filter(c => !c.isFriendLink)
+          const friendCats = categories.filter(c => c.isFriendLink)
+
+          mainCats.forEach(category => {
+            chrome.contextMenus.create({
+              id: 'category-' + category.id,
+              parentId: 'saveToNav',
+              title: category.name,
+              contexts: ['page', 'link']
+            })
+          })
+
+          if (friendCats.length > 0) {
+            chrome.contextMenus.create({
+              id: 'separator-friend',
+              parentId: 'saveToNav',
+              type: 'separator',
+              contexts: ['page', 'link']
+            })
+            friendCats.forEach(category => {
+              chrome.contextMenus.create({
+                id: 'category-' + category.id,
+                parentId: 'saveToNav',
+                title: category.name,
+                contexts: ['page', 'link']
+              })
+            })
+          }
+
+          resolve()
+        })
       })
-    })
-  })
+      return categories
+    } finally {
+      menuUpdateInFlight = null
+    }
+  })()
+
+  return menuUpdateInFlight
+}
+
+function scheduleThrottledCategoryRefresh() {
+  if (Date.now() - lastCategoryRefreshAt >= CATEGORY_REFRESH_THROTTLE_MS) {
+    updateContextMenus()
+  }
 }
 
 // 扩展安装和启动时初始化
 chrome.runtime.onInstalled.addListener(() => {
   updateContextMenus()
+  chrome.alarms.create('refreshCategoriesAlarm', { periodInMinutes: 1 })
   console.log('导航网站收藏助手已安装')
 })
 
 chrome.runtime.onStartup.addListener(() => {
   updateContextMenus()
+  chrome.alarms.create('refreshCategoriesAlarm', { periodInMinutes: 1 })
 })
 
-// 当 API URL 变动时更新菜单
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'refreshCategoriesAlarm') {
+    updateContextMenus()
+  }
+})
+
+// 切换标签页或窗口聚焦时自动同步分类（带节流）
+chrome.tabs.onActivated.addListener(() => {
+  scheduleThrottledCategoryRefresh()
+})
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) {
+    scheduleThrottledCategoryRefresh()
+  }
+})
+
+// 当 API URL 或登录状态变动时立即更新菜单
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'local' && changes.apiUrl) {
+  if (namespace === 'local' && (changes.apiUrl || changes.userToken)) {
     updateContextMenus()
   }
 })
@@ -311,27 +440,63 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 })
 
-// 监听来自 popup 的消息
+// 监听来自 popup / options 的消息
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'quickSave') {
-    quickSave(request.url, request.title, sender.tab)
+    const tabId = request.tabId ?? sender.tab?.id
+    saveWebsiteToApi({
+      url: request.url,
+      title: request.title,
+      category: request.category,
+      tabId
+    }).then(sendResponse)
     return true
   }
   if (request.action === 'customSave') {
-    customSave(request.url, request.title, request.iconUrl, sender.tab)
+    const tabId = request.tabId ?? sender.tab?.id
+    saveWebsiteToApi({
+      url: request.url,
+      title: request.title,
+      iconUrl: request.iconUrl,
+      category: request.category,
+      tabId
+    }).then(sendResponse)
     return true
   }
   if (request.action === 'refreshCategories') {
-    updateContextMenus().then(() => sendResponse({ success: true }))
+    updateContextMenus()
+      .then((categories) => sendResponse({ success: true, categories }))
+      .catch((error) => sendResponse({ success: false, error: error.message }))
+    return true
+  }
+  if (request.action === 'getCategories') {
+    fetchSyncedCategories()
+      .then((categories) => sendResponse({ success: true, categories }))
+      .catch((error) => sendResponse({ success: false, categories: FALLBACK_CATEGORIES, error: error.message }))
     return true
   }
   return false
 })
 
-// 快速收藏
-async function quickSave(url, title, tab) {
+function notifyTabOrSystem(tabId, title, message, type) {
+  if (tabId) {
+    chrome.scripting.executeScript({
+      target: { tabId },
+      func: showInPageToast,
+      args: [message, type]
+    }).catch(() => {
+      showNotification(title, message)
+    })
+  } else {
+    showNotification(title, message)
+  }
+}
+
+/**
+ * 统一的收藏保存方法（供右键菜单和 popup 共用）
+ */
+async function saveWebsiteToApi({ url, title, iconUrl = '', category = '', tabId = null }) {
   try {
-    // 检查是否已登录
     const { userToken, currentUser, apiUrl, defaultCategory } = await chrome.storage.local.get([
       'userToken',
       'currentUser',
@@ -340,32 +505,32 @@ async function quickSave(url, title, tab) {
     ])
 
     if (!userToken || !currentUser) {
-      showNotification('请先登录', '请在扩展设置中登录账号', () => {
+      const errMsg = '请先在扩展设置中登录账号'
+      showNotification('请先登录', errMsg, () => {
         chrome.runtime.openOptionsPage()
       })
-      return
+      return { success: false, error: errMsg }
     }
 
     if (!apiUrl) {
-      showNotification('请先配置 API 地址', '请在扩展设置中配置 API 地址', () => {
+      const errMsg = '请先在扩展设置中配置 API 地址'
+      showNotification('请先配置 API 地址', errMsg, () => {
         chrome.runtime.openOptionsPage()
       })
-      return
+      return { success: false, error: errMsg }
     }
 
-    // 提取图标 - 使用最新的复合策略获取图标
-    const iconUrl = getIconUrl(url)
+    const targetCategory = category || defaultCategory || '私密'
+    const resolvedIconUrl = iconUrl || getIconUrl(url)
 
-    // 构造收藏数据
     const favorite = {
       name: title || new URL(url).hostname,
       url: url,
       desc: '',
-      iconUrl: iconUrl,
-      category: defaultCategory || '私密'
+      iconUrl: resolvedIconUrl,
+      category: targetCategory
     }
 
-    // 调用添加网站 API
     const response = await fetch(apiUrl + '/api/websites/add', {
       method: 'POST',
       headers: {
@@ -375,213 +540,49 @@ async function quickSave(url, title, tab) {
       body: JSON.stringify(favorite)
     })
 
-    const result = await response.json()
+    let result = {}
+    try {
+      result = await response.json()
+    } catch (e) {
+      // ignore non-JSON body
+    }
 
     if (response.ok && result.success) {
-      const msg = '"' + favorite.name + '" 已保存到「' + favorite.category + '」'
-      // 尝试在页面内显示提示
-      if (tab && tab.id) {
-        chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: showInPageToast,
-          args: [msg, 'success']
-        }).catch(() => {
-          // 如果注入失败（例如在 chrome:// 页面），回退到系统通知
-          showNotification('收藏成功', msg)
-        })
-      } else {
-        showNotification('收藏成功', msg)
-      }
-    } else {
-      if (response.status === 401) {
-        await chrome.storage.local.remove(['userToken'])
-        showNotification('登录已失效', '账号密码已修改或登录已过期，请重新登录', () => {
-          chrome.runtime.openOptionsPage()
-        })
-        throw new Error('登录已失效，请在设置中重新登录')
-      }
-      throw new Error(result.error || '收藏失败')
+      const msg = `"${favorite.name}" 已保存到「${favorite.category}」`
+      notifyTabOrSystem(tabId, '收藏成功', msg, 'success')
+      return { success: true, message: msg, category: favorite.category }
     }
 
-  } catch (error) {
-    console.error('快速收藏失败:', error)
-    // 错误提示也尝试在页面显示
-    if (tab && tab.id) {
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: showInPageToast,
-        args: ['收藏失败: ' + error.message, 'error']
-      }).catch(() => showNotification('收藏失败', error.message))
-    } else {
-      showNotification('收藏失败', error.message)
+    if (response.status === 401) {
+      await chrome.storage.local.remove(['userToken'])
+      const errMsg = '登录已失效，请在设置中重新登录'
+      showNotification('登录已失效', '账号密码已修改或登录已过期，请重新登录', () => {
+        chrome.runtime.openOptionsPage()
+      })
+      throw new Error(errMsg)
     }
+
+    throw new Error(result.error || `收藏失败 (${response.status})`)
+  } catch (error) {
+    console.error('收藏失败:', error)
+    notifyTabOrSystem(tabId, '收藏失败', '收藏失败: ' + error.message, 'error')
+    return { success: false, error: error.message }
   }
+}
+
+// 快速收藏
+async function quickSave(url, title, tab) {
+  return saveWebsiteToApi({ url, title, tabId: tab?.id })
 }
 
 // 自定义图标收藏
 async function customSave(url, title, customIconUrl, tab) {
-  try {
-    // 检查是否已登录
-    const { userToken, currentUser, apiUrl, defaultCategory } = await chrome.storage.local.get([
-      'userToken',
-      'currentUser',
-      'apiUrl',
-      'defaultCategory'
-    ])
-
-    if (!userToken || !currentUser) {
-      showNotification('请先登录', '请在扩展设置中登录账号', () => {
-        chrome.runtime.openOptionsPage()
-      })
-      return
-    }
-
-    if (!apiUrl) {
-      showNotification('请先配置 API 地址', '请在扩展设置中配置 API 地址', () => {
-        chrome.runtime.openOptionsPage()
-      })
-      return
-    }
-
-    // 使用自定义图标或自动获取
-    let iconUrl = customIconUrl
-    if (!iconUrl) {
-      // 自动获取图标 - 使用最新的复合策略
-      iconUrl = getIconUrl(url)
-    }
-
-    // 构造收藏数据
-    const favorite = {
-      name: title || new URL(url).hostname,
-      url: url,
-      desc: '',
-      iconUrl: iconUrl,
-      category: defaultCategory || '私密'
-    }
-
-    // 调用添加网站 API
-    const response = await fetch(apiUrl + '/api/websites/add', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + userToken
-      },
-      body: JSON.stringify(favorite)
-    })
-
-    const result = await response.json()
-
-    if (response.ok && result.success) {
-      const msg = '"' + favorite.name + '" 已保存到「' + favorite.category + '」'
-      if (tab && tab.id) {
-        chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: showInPageToast,
-          args: [msg, 'success']
-        }).catch(() => showNotification('收藏成功', msg))
-      } else {
-        showNotification('收藏成功', msg)
-      }
-    } else {
-      if (response.status === 401) {
-        await chrome.storage.local.remove(['userToken'])
-        showNotification('登录已失效', '账号密码已修改或登录已过期，请重新登录', () => {
-          chrome.runtime.openOptionsPage()
-        })
-        throw new Error('登录已失效，请在设置中重新登录')
-      }
-      throw new Error(result.error || '收藏失败')
-    }
-
-  } catch (error) {
-    console.error('自定义收藏失败:', error)
-    if (tab && tab.id) {
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: showInPageToast,
-        args: ['收藏失败: ' + error.message, 'error']
-      }).catch(() => showNotification('收藏失败', error.message))
-    } else {
-      showNotification('收藏失败', error.message)
-    }
-  }
+  return saveWebsiteToApi({ url, title, iconUrl: customIconUrl, tabId: tab?.id })
 }
 
 // 保存到指定分类
 async function saveToCategory(url, title, category, tab) {
-  try {
-    // 检查是否已登录
-    const { userToken, currentUser, apiUrl } = await chrome.storage.local.get([
-      'userToken',
-      'currentUser',
-      'apiUrl'
-    ])
-
-    if (!userToken || !currentUser) {
-      showNotification('请先登录', '请在扩展设置中登录账号', () => {
-        chrome.runtime.openOptionsPage()
-      })
-      return
-    }
-
-    if (!apiUrl) {
-      showNotification('请先配置 API 地址', '请在扩展设置中配置 API 地址', () => {
-        chrome.runtime.openOptionsPage()
-      })
-      return
-    }
-
-    // 提取图标 - 使用最新的复合策略获取图标
-    const iconUrl = getIconUrl(url)
-
-    // 构造收藏数据
-    const favorite = {
-      name: title || new URL(url).hostname,
-      url: url,
-      desc: '',
-      iconUrl: iconUrl,
-      category: category
-    }
-
-    // 调用添加网站 API
-    const response = await fetch(apiUrl + '/api/websites/add', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + userToken
-      },
-      body: JSON.stringify(favorite)
-    })
-
-    const result = await response.json()
-
-    if (response.ok && result.success) {
-      const msg = '"' + favorite.name + '" 已保存到「' + category + '」'
-      if (tab && tab.id) {
-        chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: showInPageToast,
-          args: [msg, 'success']
-        }).catch(() => showNotification('收藏成功', msg))
-      } else {
-        showNotification('收藏成功', msg)
-      }
-    } else {
-      throw new Error(result.error || '收藏失败')
-    }
-
-  } catch (error) {
-    console.error('分类收藏失败:', error)
-    if (tab && tab.id) {
-      chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: showInPageToast,
-        args: ['收藏失败: ' + error.message, 'error']
-      }).catch(() => showNotification('收藏失败', error.message))
-    } else {
-      showNotification('收藏失败', error.message)
-    }
-  }
+  return saveWebsiteToApi({ url, title, category, tabId: tab?.id })
 }
 
 // 页面内提示函数（将被注入到页面执行）

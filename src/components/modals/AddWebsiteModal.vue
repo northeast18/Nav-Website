@@ -116,7 +116,7 @@
         <div v-show="iconType === 'image'" class="space-y-4">
           <div>
             <div class="relative">
-              <input v-model="form.iconUrl" type="url" class="glass-input" placeholder="输入图片 URL 或留空自动获取">
+              <input v-model="form.iconUrl" type="text" class="glass-input" placeholder="输入图片 URL 或留空自动获取">
               <button 
                 v-if="form.url && !form.iconUrl" 
                 type="button" 

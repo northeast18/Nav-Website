@@ -1,18 +1,47 @@
 // Popup 脚本
 
 document.addEventListener('DOMContentLoaded', async () => {
-  // 检查登录状态
+  // 加载同步后的分类列表到 Popup 下拉框
+async function loadPopupCategories() {
+  try {
+    const [{ defaultCategory }, response] = await Promise.all([
+      chrome.storage.local.get(['defaultCategory']),
+      chrome.runtime.sendMessage({ action: 'refreshCategories' })
+    ])
+
+    const categories = response && Array.isArray(response.categories) ? response.categories : []
+    const select = document.getElementById('saveCategory')
+    if (!select || categories.length === 0) return
+
+    select.innerHTML = ''
+    categories.forEach(cat => {
+      const opt = document.createElement('option')
+      opt.value = cat.id
+      opt.textContent = cat.name
+      select.appendChild(opt)
+    })
+
+    const targetDefault = defaultCategory || '私密'
+    if (categories.some(cat => cat.id === targetDefault)) {
+      select.value = targetDefault
+    }
+  } catch (error) {
+    console.error('加载分类失败:', error)
+  }
+}
+
+// 检查登录状态
   await checkLoginStatus()
 
-  // 每次打开 popup 时，通知 background 更新分类信息
-  chrome.runtime.sendMessage({ action: 'refreshCategories' })
+  // 每次打开 popup 时，同步最新分类信息并更新右键菜单与下拉框
+  await loadPopupCategories()
 
   // 快速收藏（自动图标）
   document.getElementById('savePage').addEventListener('click', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
 
-      const { userToken, currentUser } = await chrome.storage.local.get(['userToken', 'currentUser'])
+      const { userToken, currentUser, apiUrl } = await chrome.storage.local.get(['userToken', 'currentUser', 'apiUrl'])
 
       if (!userToken || !currentUser) {
         showStatus('请先登录账号', 'error')
@@ -20,15 +49,30 @@ document.addEventListener('DOMContentLoaded', async () => {
         return
       }
 
-      // 调用 background 的快速收藏
-      chrome.runtime.sendMessage({
+      if (!apiUrl) {
+        showStatus('请先配置 API 地址', 'error')
+        setTimeout(() => chrome.runtime.openOptionsPage(), 1500)
+        return
+      }
+
+      const category = document.getElementById('saveCategory').value
+      showStatus('正在保存...', 'info')
+
+      // 调用 background 的快速收藏并等待结果
+      const response = await chrome.runtime.sendMessage({
         action: 'quickSave',
         url: tab.url,
-        title: tab.title
+        title: tab.title,
+        category,
+        tabId: tab.id
       })
 
-      showStatus('收藏成功！', 'success')
-      setTimeout(() => window.close(), 1500)
+      if (response && response.success) {
+        showStatus('收藏成功！', 'success')
+        setTimeout(() => window.close(), 1200)
+      } else {
+        showStatus('收藏失败: ' + (response?.error || '未知错误'), 'error')
+      }
     } catch (error) {
       showStatus('收藏失败: ' + error.message, 'error')
     }
@@ -59,20 +103,28 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       const customIconUrl = document.getElementById('customIconUrl').value.trim()
+      const category = document.getElementById('saveCategory').value
 
-      // 调用 background 的自定义收藏
-      chrome.runtime.sendMessage({
+      showStatus('正在保存...', 'info')
+
+      // 调用 background 的自定义收藏并等待结果
+      const response = await chrome.runtime.sendMessage({
         action: 'customSave',
         url: tab.url,
         title: tab.title,
-        iconUrl: customIconUrl
+        iconUrl: customIconUrl,
+        category,
+        tabId: tab.id
       })
 
-      document.getElementById('customSaveForm').classList.add('hidden')
-      document.getElementById('customIconUrl').value = ''
-
-      showStatus('收藏成功！', 'success')
-      setTimeout(() => window.close(), 1500)
+      if (response && response.success) {
+        document.getElementById('customSaveForm').classList.add('hidden')
+        document.getElementById('customIconUrl').value = ''
+        showStatus('收藏成功！', 'success')
+        setTimeout(() => window.close(), 1200)
+      } else {
+        showStatus('收藏失败: ' + (response?.error || '未知错误'), 'error')
+      }
     } catch (error) {
       showStatus('收藏失败: ' + error.message, 'error')
     }
@@ -104,6 +156,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     await checkLoginStatus()
   })
 })
+
+// 加载同步后的分类列表到 Popup 下拉框
+async function loadPopupCategories() {
+  try {
+    const [{ defaultCategory }, response] = await Promise.all([
+      chrome.storage.local.get(['defaultCategory']),
+      chrome.runtime.sendMessage({ action: 'refreshCategories' })
+    ])
+
+    const categories = response && Array.isArray(response.categories) ? response.categories : []
+    const select = document.getElementById('saveCategory')
+    if (!select || categories.length === 0) return
+
+    select.innerHTML = ''
+    categories.forEach(cat => {
+      const opt = document.createElement('option')
+      opt.value = cat.id
+      opt.textContent = cat.name
+      select.appendChild(opt)
+    })
+
+    const targetDefault = defaultCategory || '私密'
+    if (categories.some(cat => cat.id === targetDefault)) {
+      select.value = targetDefault
+    }
+  } catch (error) {
+    console.error('加载分类失败:', error)
+  }
+}
 
 // 检查登录状态
 async function checkLoginStatus() {
