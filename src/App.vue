@@ -18,14 +18,35 @@
           :is-edit-mode="isCategoryEditModeActive"
           :sync-status="syncStatus"
           :is-auto-filling="isAutoFilling"
+          :is-admin-base-mode="isAdminBaseMode"
           @open-sync="showSyncModal = true"
           @open-theme="showThemeModal = true"
           @open-password-management="openPasswordModalWithTab()"
+          @toggle-admin-base-mode="toggleAdminBaseMode"
           @toggle-edit="toggleCategoryEditMode"
           @open-import="showBookmarkImport = true"
           @open-add-website="openAddWebsiteModal"
           @auto-fill-icons="autoFillIcons"
         />
+
+        <!-- 站长底座模式状态提示条 -->
+        <div
+          v-if="isAdminBaseMode"
+          class="mb-2.5 mx-2 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 backdrop-blur-md flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          <div class="flex items-center gap-1.5">
+            <svg class="w-4 h-4 text-amber-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+            <span><strong>站长底座模式</strong>：当前增删改网站与分类将直接作用于<strong>全局公共底座</strong>（所有用户生效）</span>
+          </div>
+          <button
+            @click="toggleAdminBaseMode"
+            class="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-200 font-medium whitespace-nowrap transition-colors"
+          >
+            退出底座模式
+          </button>
+        </div>
 
 
         <nav class="flex justify-center px-1">
@@ -958,11 +979,63 @@ let adminAuthResolve = null
 const cachedAdminPassword = ref(null)
 const adminPasswordExpiry = ref(0)
 const PASSWORD_CACHE_DURATION = 30 * 60 * 1000 // 30 分钟
+const isAdminBaseMode = ref(false) // 站长底座模式（开启后即使登录个人账号，写操作也直接作用于全局公共底座）
 
 // 清除密码缓存
 const clearAdminPasswordCache = () => {
   cachedAdminPassword.value = null
   adminPasswordExpiry.value = 0
+  isAdminBaseMode.value = false
+}
+
+// 切换站长底座模式
+const toggleAdminBaseMode = async () => {
+  if (isAdminBaseMode.value) {
+    isAdminBaseMode.value = false
+    syncStatus.value = { type: 'success', message: '已退出站长底座模式（恢复个人账号操作）' }
+    setTimeout(() => syncStatus.value = null, 2500)
+    return
+  }
+
+  const adminPassword = await requestAdminPassword()
+  if (!adminPassword) return
+
+  try {
+    const response = await fetch('/api/auth/verify-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: adminPassword })
+    })
+    const result = await response.json()
+
+    if (response.ok && result.success) {
+      isAdminBaseMode.value = true
+      syncStatus.value = { type: 'success', message: '🛡️ 已开启站长底座模式（全局生效）' }
+      setTimeout(() => syncStatus.value = null, 2500)
+    } else {
+      clearAdminPasswordCache()
+      alert(result.error || '管理员密码验证失败')
+    }
+  } catch (error) {
+    clearAdminPasswordCache()
+    alert('验证管理员密码失败：' + error.message)
+  }
+}
+
+// 获取写操作鉴权令牌（站长底座模式优先使用管理员密码，否则使用已登录用户 Token）
+const getWriteAuthToken = async () => {
+  if (isAdminBaseMode.value) {
+    const adminPassword = await requestAdminPassword()
+    if (!adminPassword) {
+      isAdminBaseMode.value = false
+      return null
+    }
+    return adminPassword
+  }
+  if (isLoggedIn.value && userToken.value) {
+    return userToken.value
+  }
+  return await requestAdminPassword()
 }
 
 // 请求管理员密码
@@ -1268,13 +1341,8 @@ const editCategory = async (oldName) => {
     return
   }
 
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   try {
     const response = await fetch('/api/categories/rename', {
@@ -1303,19 +1371,17 @@ const editCategory = async (oldName) => {
 
 // 删除分类
 const deleteCategory = async (categoryName) => {
-  const confirmed = confirm(`确定要删除分类「${categoryName}」吗？\n\n注意：这将删除该分类下的所有网站！`)
+  const confirmMsg = isAdminBaseMode.value
+    ? `【站长底座模式】确定要从全局公共底座中彻底删除分类「${categoryName}」吗？\n\n注意：这将删除该分类下的所有公共网站，所有用户都将受影响！`
+    : `确定要删除分类「${categoryName}」吗？\n\n注意：这将删除该分类下的所有网站！`
+  const confirmed = confirm(confirmMsg)
 
   if (!confirmed) {
     return
   }
 
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   try {
     const response = await fetch('/api/categories/delete', {
@@ -1350,13 +1416,8 @@ const createNewCategory = async () => {
     return
   }
 
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   try {
     const response = await fetch('/api/categories/create', {
@@ -1662,8 +1723,9 @@ const handleLogout = () => {
   localStorage.removeItem('currentUser')
   localStorage.setItem('syncAuthToken', syncAuthToken.value)
 
-  // 退出登录时，重置私密分类解锁状态和当前选中分类
+  // 退出登录时，重置私密分类解锁状态、站长底座模式和当前选中分类
   isPrivateUnlocked.value = false
+  isAdminBaseMode.value = false
   if (activeCategory.value === '我的服务' || activeCategory.value === '私密') {
     activeCategory.value = 'frequent'
   }
@@ -2192,13 +2254,8 @@ const openEditModal = (item) => {
 
 // 保存编辑
 const saveEdit = async () => {
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   // 针对文字图标拼装字符串
   const submitData = { ...editForm.value }
@@ -2269,13 +2326,8 @@ const submitAddWebsite = async (formData) => {
     return
   }
 
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   addWebsiteLoading.value = true
   addWebsiteError.value = ''
@@ -2320,17 +2372,15 @@ const submitAddWebsite = async (formData) => {
 
 // 删除网站
 const deleteWebsite = async (item) => {
-  const confirmed = confirm(`确定要删除「${item.name}」吗？`)
+  const confirmMsg = isAdminBaseMode.value
+    ? `【站长底座模式】确定要从全局公共底座中彻底删除「${item.name}」吗？所有用户都将受影响！`
+    : `确定要删除「${item.name}」吗？`
+  const confirmed = confirm(confirmMsg)
 
   if (!confirmed) return
 
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   try {
     const response = await fetch('/api/websites/delete', {
@@ -2359,13 +2409,8 @@ const deleteWebsite = async (item) => {
 
 // 移动网站到其他分类
 const moveWebsiteToCategory = async (item, targetCategory) => {
-  let authToken = null
-  if (isLoggedIn.value && userToken.value) {
-    authToken = userToken.value
-  } else {
-    authToken = await requestAdminPassword()
-    if (!authToken) return
-  }
+  const authToken = await getWriteAuthToken()
+  if (!authToken) return
 
   try {
     // 特殊处理：移动到友情链接时，执行复制操作（保留原记录）

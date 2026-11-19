@@ -35,6 +35,21 @@
         </svg>
       </button>
 
+      <!-- 站长底座模式开关 -->
+      <button
+        @click="$emit('toggle-admin-base-mode')"
+        class="rounded-full transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-1"
+        :class="isAdminBaseMode
+          ? 'px-2.5 py-1 bg-gradient-to-r from-amber-500 to-orange-500 border-amber-400 text-white shadow-lg shadow-amber-500/30 hover:shadow-amber-500/50'
+          : 'glass-button-primary'"
+        :title="isAdminBaseMode ? '站长底座模式已开启（点击退出，恢复个人账号操作）' : '开启站长底座模式（直接修改/删除全局公共底座）'"
+      >
+        <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+        </svg>
+        <span v-if="isAdminBaseMode" class="text-[10px] sm:text-xs font-medium whitespace-nowrap">底座模式</span>
+      </button>
+
       <!-- 编辑分类按钮 -->
       <button
         @click="$emit('toggle-edit')"
@@ -108,8 +123,12 @@ defineProps({
   isAutoFilling: {
     type: Boolean,
     default: false
+  },
+  isAdminBaseMode: {
+    type: Boolean,
+    default: false
   }
 })
 
-defineEmits(['open-sync', 'open-theme', 'open-password-management', 'toggle-edit', 'open-import', 'open-add-website', 'auto-fill-icons'])
+defineEmits(['open-sync', 'open-theme', 'open-password-management', 'toggle-admin-base-mode', 'toggle-edit', 'open-import', 'open-add-website', 'auto-fill-icons'])
 </script>
