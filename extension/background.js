@@ -184,27 +184,46 @@ function getNativeFavicon(url) {
 /**
  * 获取网站图标 URL
  */
-function getIconUrl(url, iconUrl = '') {
+function getIconUrl(url, iconUrl = '', tabFavIconUrl = '') {
   // 1. 优先用手动填的链接
   if (iconUrl) return iconUrl
 
-  // 2. 尝试 dashboardicons 本地图标
+  // 2. 尝试 dashboardicons 本地图标（已知常见服务的高清 SVG）
   const dashboardIconName = findDashboardIcon(url)
   if (dashboardIconName) {
     return `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/${dashboardIconName}.svg`
   }
 
+  // 3. 优先使用浏览器标签页已真实加载的 favIconUrl（支持 SVG/PNG/自定义路径/自托管/内网端口）
+  if (tabFavIconUrl && (/^https?:\/\//i.test(tabFavIconUrl) || /^data:image\//i.test(tabFavIconUrl))) {
+    return tabFavIconUrl
+  }
+
   const hostname = extractHostname(url)
   if (!hostname) return ''
+
+  let parsedOrigin = `https://${hostname}`
+  let hasCustomPort = false
+  try {
+    const normalized = /^https?:\/\//i.test(url) ? url : `https://${url}`
+    const parsed = new URL(normalized)
+    parsedOrigin = parsed.origin
+    hasCustomPort = Boolean(parsed.port)
+  } catch (e) {
+    // ignore
+  }
 
   // 判断是否是内网 IP 或 localhost
   const isLocal = /^(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname)
 
   if (isLocal) {
-    // 3a. 内网地址直接使用原生 favicon
-    return `https://${hostname}/favicon.ico`
+    // 4a. 内网地址直接使用保留协议与端口的原生 favicon
+    return `${parsedOrigin}/favicon.ico`
+  } else if (hasCustomPort) {
+    // 4b. 带自定义端口的公网地址携带完整 origin 给服务端解析
+    return `/api/icon?domain=${hostname}&url=${encodeURIComponent(parsedOrigin)}`
   } else {
-    // 3b. 公网地址优先使用服务端的 /api/icon 接口
+    // 4c. 公网地址使用服务端的 /api/icon 接口
     return `/api/icon?domain=${hostname}`
   }
 }
@@ -232,8 +251,20 @@ const CATEGORY_REFRESH_THROTTLE_MS = 15000
 /**
  * 从服务端拉取与网页端一致的分类列表（含私有分类和自定义排序）
  */
+function normalizeApiUrl(url) {
+  return typeof url === 'string' ? url.trim().replace(/\/+$/, '') : ''
+}
+
+function safeCreateContextMenu(options) {
+  chrome.contextMenus.create(options, () => {
+    // 读取并忽略 runtime.lastError，防止并发或重复 ID 抛出未捕获异常
+    void chrome.runtime.lastError
+  })
+}
+
 async function fetchSyncedCategories() {
-  const { apiUrl, userToken } = await chrome.storage.local.get(['apiUrl', 'userToken'])
+  const { apiUrl: rawApiUrl, userToken } = await chrome.storage.local.get(['apiUrl', 'userToken'])
+  const apiUrl = normalizeApiUrl(rawApiUrl)
   if (!apiUrl) {
     return FALLBACK_CATEGORIES
   }
@@ -265,7 +296,7 @@ async function fetchSyncedCategories() {
     }
 
     const rawCategories = Array.isArray(websitesData.navItems)
-      ? websitesData.navItems.map(group => group.category).filter(Boolean)
+      ? [...new Set(websitesData.navItems.map(group => group.category).filter(Boolean))]
       : []
 
     if (rawCategories.length === 0) {
@@ -297,6 +328,9 @@ async function fetchSyncedCategories() {
       result.push({ id: '友情链接', name: '友情链接 ⭐', isFriendLink: true })
     }
 
+    // 缓存到本地，便于 Popup 打开时立即渲染
+    chrome.storage.local.set({ cachedCategories: result }).catch(() => {})
+
     return result
   } catch (error) {
     console.error('获取分类失败:', error)
@@ -317,20 +351,22 @@ async function updateContextMenus() {
 
       await new Promise((resolve) => {
         chrome.contextMenus.removeAll(() => {
-          chrome.contextMenus.create({
+          void chrome.runtime.lastError
+
+          safeCreateContextMenu({
             id: 'saveToNav',
             title: '📌 收藏到导航网站',
             contexts: ['page', 'link']
           })
 
-          chrome.contextMenus.create({
+          safeCreateContextMenu({
             id: 'quickSave',
             parentId: 'saveToNav',
             title: '⚡ 快速收藏（默认分类）',
             contexts: ['page', 'link']
           })
 
-          chrome.contextMenus.create({
+          safeCreateContextMenu({
             id: 'separator',
             parentId: 'saveToNav',
             type: 'separator',
@@ -341,7 +377,7 @@ async function updateContextMenus() {
           const friendCats = categories.filter(c => c.isFriendLink)
 
           mainCats.forEach(category => {
-            chrome.contextMenus.create({
+            safeCreateContextMenu({
               id: 'category-' + category.id,
               parentId: 'saveToNav',
               title: category.name,
@@ -350,14 +386,14 @@ async function updateContextMenus() {
           })
 
           if (friendCats.length > 0) {
-            chrome.contextMenus.create({
+            safeCreateContextMenu({
               id: 'separator-friend',
               parentId: 'saveToNav',
               type: 'separator',
               contexts: ['page', 'link']
             })
             friendCats.forEach(category => {
-              chrome.contextMenus.create({
+              safeCreateContextMenu({
                 id: 'category-' + category.id,
                 parentId: 'saveToNav',
                 title: category.name,
@@ -422,20 +458,20 @@ chrome.storage.onChanged.addListener((changes, namespace) => {
 
 // 监听右键菜单点击
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const url = info.linkUrl || info.pageUrl || tab?.url || ''
+  const title = info.linkUrl ? (info.selectionText || '') : (tab?.title || '')
+  const favIconUrl = info.linkUrl ? '' : (tab?.favIconUrl || '')
+
   // 快速收藏
   if (info.menuItemId === 'quickSave') {
-    let url = info.linkUrl || tab.url
-    let title = info.linkUrl ? info.linkText : tab.title
-    await quickSave(url, title, tab)
+    await saveWebsiteToApi({ url, title, favIconUrl, tabId: tab?.id })
     return
   }
 
   // 分类收藏
   if (typeof info.menuItemId === 'string' && info.menuItemId.startsWith('category-')) {
     const category = info.menuItemId.replace('category-', '')
-    let url = info.linkUrl || tab.url
-    let title = info.linkUrl ? info.linkText : tab.title
-    await saveToCategory(url, title, category, tab)
+    await saveWebsiteToApi({ url, title, favIconUrl, category, tabId: tab?.id })
     return
   }
 })
@@ -447,9 +483,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     saveWebsiteToApi({
       url: request.url,
       title: request.title,
+      favIconUrl: request.favIconUrl || '',
       category: request.category,
       tabId
-    }).then(sendResponse)
+    })
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, error: error.message }))
     return true
   }
   if (request.action === 'customSave') {
@@ -458,9 +497,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       url: request.url,
       title: request.title,
       iconUrl: request.iconUrl,
+      favIconUrl: request.favIconUrl || '',
       category: request.category,
       tabId
-    }).then(sendResponse)
+    })
+      .then(sendResponse)
+      .catch((error) => sendResponse({ success: false, error: error.message }))
     return true
   }
   if (request.action === 'refreshCategories') {
@@ -495,14 +537,22 @@ function notifyTabOrSystem(tabId, title, message, type) {
 /**
  * 统一的收藏保存方法（供右键菜单和 popup 共用）
  */
-async function saveWebsiteToApi({ url, title, iconUrl = '', category = '', tabId = null }) {
+async function saveWebsiteToApi({ url, title, iconUrl = '', favIconUrl = '', category = '', tabId = null }) {
   try {
-    const { userToken, currentUser, apiUrl, defaultCategory } = await chrome.storage.local.get([
+    if (!url || !/^https?:\/\//i.test(url)) {
+      const errMsg = '当前页面不支持收藏（仅支持 http/https 网页）'
+      notifyTabOrSystem(tabId, '无法收藏', errMsg, 'error')
+      return { success: false, error: errMsg }
+    }
+
+    const { userToken, currentUser, apiUrl: rawApiUrl, defaultCategory } = await chrome.storage.local.get([
       'userToken',
       'currentUser',
       'apiUrl',
       'defaultCategory'
     ])
+
+    const apiUrl = normalizeApiUrl(rawApiUrl)
 
     if (!userToken || !currentUser) {
       const errMsg = '请先在扩展设置中登录账号'
@@ -521,10 +571,16 @@ async function saveWebsiteToApi({ url, title, iconUrl = '', category = '', tabId
     }
 
     const targetCategory = category || defaultCategory || '私密'
-    const resolvedIconUrl = iconUrl || getIconUrl(url)
+    const resolvedIconUrl = iconUrl || getIconUrl(url, '', favIconUrl)
+    let fallbackName = url
+    try {
+      fallbackName = new URL(url).hostname
+    } catch (e) {
+      // keep raw url
+    }
 
     const favorite = {
-      name: title || new URL(url).hostname,
+      name: (title && title.trim()) || fallbackName,
       url: url,
       desc: '',
       iconUrl: resolvedIconUrl,
@@ -572,17 +628,17 @@ async function saveWebsiteToApi({ url, title, iconUrl = '', category = '', tabId
 
 // 快速收藏
 async function quickSave(url, title, tab) {
-  return saveWebsiteToApi({ url, title, tabId: tab?.id })
+  return saveWebsiteToApi({ url, title, favIconUrl: tab?.favIconUrl || '', tabId: tab?.id })
 }
 
 // 自定义图标收藏
 async function customSave(url, title, customIconUrl, tab) {
-  return saveWebsiteToApi({ url, title, iconUrl: customIconUrl, tabId: tab?.id })
+  return saveWebsiteToApi({ url, title, iconUrl: customIconUrl, favIconUrl: tab?.favIconUrl || '', tabId: tab?.id })
 }
 
 // 保存到指定分类
 async function saveToCategory(url, title, category, tab) {
-  return saveWebsiteToApi({ url, title, category, tabId: tab?.id })
+  return saveWebsiteToApi({ url, title, favIconUrl: tab?.favIconUrl || '', category, tabId: tab?.id })
 }
 
 // 页面内提示函数（将被注入到页面执行）
@@ -639,7 +695,7 @@ function showInPageToast(message, type) {
 function showNotification(title, message, callback) {
   const options = {
     type: 'basic',
-    iconUrl: 'icons/icon128.png',
+    iconUrl: chrome.runtime.getURL('icons/icon128.png'),
     title: title,
     message: message
   }
@@ -649,12 +705,15 @@ function showNotification(title, message, callback) {
   }
 
   chrome.notifications.create(options, (notificationId) => {
-    if (callback) {
-      chrome.notifications.onButtonClicked.addListener((id) => {
+    void chrome.runtime.lastError
+    if (callback && notificationId) {
+      const handler = (id) => {
         if (id === notificationId) {
+          chrome.notifications.onClicked.removeListener(handler)
           callback()
         }
-      })
+      }
+      chrome.notifications.onClicked.addListener(handler)
     }
   })
 }

@@ -1,45 +1,24 @@
 // Popup 脚本
 
-document.addEventListener('DOMContentLoaded', async () => {
-  // 加载同步后的分类列表到 Popup 下拉框
-async function loadPopupCategories() {
-  try {
-    const [{ defaultCategory }, response] = await Promise.all([
-      chrome.storage.local.get(['defaultCategory']),
-      chrome.runtime.sendMessage({ action: 'refreshCategories' })
-    ])
-
-    const categories = response && Array.isArray(response.categories) ? response.categories : []
-    const select = document.getElementById('saveCategory')
-    if (!select || categories.length === 0) return
-
-    select.innerHTML = ''
-    categories.forEach(cat => {
-      const opt = document.createElement('option')
-      opt.value = cat.id
-      opt.textContent = cat.name
-      select.appendChild(opt)
+document.addEventListener('DOMContentLoaded', () => {
+  let userChangedCategory = false
+  const saveCategorySelect = document.getElementById('saveCategory')
+  if (saveCategorySelect) {
+    saveCategorySelect.addEventListener('change', () => {
+      userChangedCategory = true
     })
-
-    const targetDefault = defaultCategory || '私密'
-    if (categories.some(cat => cat.id === targetDefault)) {
-      select.value = targetDefault
-    }
-  } catch (error) {
-    console.error('加载分类失败:', error)
   }
-}
-
-// 检查登录状态
-  await checkLoginStatus()
-
-  // 每次打开 popup 时，同步最新分类信息并更新右键菜单与下拉框
-  await loadPopupCategories()
 
   // 快速收藏（自动图标）
-  document.getElementById('savePage').addEventListener('click', async () => {
+  const savePageBtn = document.getElementById('savePage')
+  savePageBtn.addEventListener('click', async () => {
+    savePageBtn.disabled = true
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+      if (!tab || !tab.url) {
+        showStatus('无法获取当前标签页信息', 'error')
+        return
+      }
 
       const { userToken, currentUser, apiUrl } = await chrome.storage.local.get(['userToken', 'currentUser', 'apiUrl'])
 
@@ -63,18 +42,21 @@ async function loadPopupCategories() {
         action: 'quickSave',
         url: tab.url,
         title: tab.title,
+        favIconUrl: tab.favIconUrl || '',
         category,
         tabId: tab.id
       })
 
       if (response && response.success) {
-        showStatus('收藏成功！', 'success')
+        showStatus(response.message || '收藏成功！', 'success')
         setTimeout(() => window.close(), 1200)
       } else {
         showStatus('收藏失败: ' + (response?.error || '未知错误'), 'error')
       }
     } catch (error) {
       showStatus('收藏失败: ' + error.message, 'error')
+    } finally {
+      savePageBtn.disabled = false
     }
   })
 
@@ -99,9 +81,16 @@ async function loadPopupCategories() {
   })
 
   // 执行自定义收藏
-  document.getElementById('doCustomSave').addEventListener('click', async () => {
+  const doCustomSaveBtn = document.getElementById('doCustomSave')
+  doCustomSaveBtn.addEventListener('click', async () => {
+    doCustomSaveBtn.disabled = true
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+      if (!tab || !tab.url) {
+        showStatus('无法获取当前标签页信息', 'error')
+        return
+      }
+
       const customIconUrl = document.getElementById('customIconUrl').value.trim()
       const category = document.getElementById('saveCategory').value
 
@@ -113,6 +102,7 @@ async function loadPopupCategories() {
         url: tab.url,
         title: tab.title,
         iconUrl: customIconUrl,
+        favIconUrl: tab.favIconUrl || '',
         category,
         tabId: tab.id
       })
@@ -120,13 +110,15 @@ async function loadPopupCategories() {
       if (response && response.success) {
         document.getElementById('customSaveForm').classList.add('hidden')
         document.getElementById('customIconUrl').value = ''
-        showStatus('收藏成功！', 'success')
+        showStatus(response.message || '收藏成功！', 'success')
         setTimeout(() => window.close(), 1200)
       } else {
         showStatus('收藏失败: ' + (response?.error || '未知错误'), 'error')
       }
     } catch (error) {
       showStatus('收藏失败: ' + error.message, 'error')
+    } finally {
+      doCustomSaveBtn.disabled = false
     }
   })
 
@@ -151,35 +143,56 @@ async function loadPopupCategories() {
 
   // 退出登录
   document.getElementById('logoutBtn').addEventListener('click', async () => {
-    await chrome.storage.local.remove(['userToken', 'currentUser', 'apiUrl'])
+    await chrome.storage.local.remove(['userToken', 'currentUser', 'apiUrl', 'cachedCategories'])
     showStatus('已退出登录', 'info')
     await checkLoginStatus()
   })
+
+  // 异步初始化登录状态与分类列表（不阻塞按钮点击事件绑定）
+  checkLoginStatus()
+  loadPopupCategories(() => userChangedCategory)
 })
 
-// 加载同步后的分类列表到 Popup 下拉框
-async function loadPopupCategories() {
+function renderCategoriesSelect(categories, defaultCategory, preserveCurrentValue = false) {
+  const select = document.getElementById('saveCategory')
+  if (!select || !Array.isArray(categories) || categories.length === 0) return
+
+  const previousValue = select.value
+  select.innerHTML = ''
+  categories.forEach(cat => {
+    const opt = document.createElement('option')
+    opt.value = cat.id
+    opt.textContent = cat.name
+    select.appendChild(opt)
+  })
+
+  if (preserveCurrentValue && categories.some(cat => cat.id === previousValue)) {
+    select.value = previousValue
+    return
+  }
+
+  const targetDefault = defaultCategory || '私密'
+  if (categories.some(cat => cat.id === targetDefault)) {
+    select.value = targetDefault
+  }
+}
+
+// 加载同步后的分类列表到 Popup 下拉框（先读本地缓存秒开，再后台拉取最新）
+async function loadPopupCategories(hasUserChanged) {
   try {
-    const [{ defaultCategory }, response] = await Promise.all([
-      chrome.storage.local.get(['defaultCategory']),
-      chrome.runtime.sendMessage({ action: 'refreshCategories' })
+    const { defaultCategory, cachedCategories } = await chrome.storage.local.get([
+      'defaultCategory',
+      'cachedCategories'
     ])
 
+    if (Array.isArray(cachedCategories) && cachedCategories.length > 0) {
+      renderCategoriesSelect(cachedCategories, defaultCategory, false)
+    }
+
+    const response = await chrome.runtime.sendMessage({ action: 'refreshCategories' })
     const categories = response && Array.isArray(response.categories) ? response.categories : []
-    const select = document.getElementById('saveCategory')
-    if (!select || categories.length === 0) return
-
-    select.innerHTML = ''
-    categories.forEach(cat => {
-      const opt = document.createElement('option')
-      opt.value = cat.id
-      opt.textContent = cat.name
-      select.appendChild(opt)
-    })
-
-    const targetDefault = defaultCategory || '私密'
-    if (categories.some(cat => cat.id === targetDefault)) {
-      select.value = targetDefault
+    if (categories.length > 0) {
+      renderCategoriesSelect(categories, defaultCategory, Boolean(hasUserChanged && hasUserChanged()))
     }
   } catch (error) {
     console.error('加载分类失败:', error)

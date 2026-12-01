@@ -241,14 +241,28 @@ export function getIconUrl(url, iconUrl = '') {
   const hostname = extractHostname(url)
   if (!hostname) return ''
 
+  let parsedOrigin = ''
+  let hasCustomPort = false
+  try {
+    const normalized = /^https?:\/\//i.test(url) ? url : `https://${url}`
+    const parsed = new URL(normalized)
+    parsedOrigin = parsed.origin
+    hasCustomPort = Boolean(parsed.port)
+  } catch (e) {
+    parsedOrigin = `https://${hostname}`
+  }
+
   // 判断是否是内网 IP 或 localhost
   const isLocal = /^(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname)
 
   if (isLocal) {
-    // 3a. 内网地址直接使用原生 favicon
-    return `https://${hostname}/favicon.ico`
+    // 3a. 内网地址直接使用保留协议与端口的原生 favicon
+    return `${parsedOrigin}/favicon.ico`
+  } else if (hasCustomPort) {
+    // 3b. 带自定义端口的公网地址携带完整 origin 给服务端解析
+    return `/api/icon?domain=${hostname}&url=${encodeURIComponent(parsedOrigin)}`
   } else {
-    // 3b. 公网地址统一使用本站 Cloudflare 服务端代抓与持久化缓存接口
+    // 3c. 公网地址统一使用本站 Cloudflare 服务端代抓与持久化缓存接口
     return `/api/icon?domain=${hostname}`
   }
 }

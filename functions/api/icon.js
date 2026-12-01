@@ -1,48 +1,57 @@
 /**
  * Cloudflare Pages Function: /api/icon
- * 
+ *
  * 作用：服务端代抓并持久化缓存网站图标
- * 解决国内移动端/无代理环境下无法访问 Google Favicon 及境外图标源的问题
- * 
+ * 解决国内移动端/无代理环境下无法访问境外图标源，以及现代 SPA 网站图标不在 /favicon.ico 的问题
+ *
  * 流程：
- * 1. 解析请求中的 domain 或 url 参数
- * 2. 检查 Cloudflare R2 (env.NAV_IMAGES) 中是否已有 icons/${domain}.png
- *    - 如果有，直接返回并设置强缓存 (30天)
- * 3. 如果没有，服务端在不受国内网络限制的 Cloudflare 边缘网络抓取图标：
- *    - Google S2 Favicon 服务 (128x128 高清)
- *    - DuckDuckGo Favicon 服务
- *    - 网站原生 /favicon.ico
- *    - Icon Horse 服务
- * 4. 成功获取后，异步存入 R2 实现永久缓存，同时流式返回给客户端
- * 5. 若全部失败，返回精美 SVG 地球占位符，避免前端死链报错
+ * 1. 解析请求中的 domain 和可选的 url 参数（保留协议与端口）
+ * 2. 检查 Cloudflare R2 (env.NAV_IMAGES) 中是否已有缓存（非 refresh=1 时直接返回）
+ * 3. 若未命中缓存，按以下优先级抓取：
+ *    a. 解析目标站点首页 HTML 中的 <link rel="icon|shortcut icon|apple-touch-icon">
+ *    b. 站点根目录 /favicon.svg、/favicon.png、/favicon.ico
+ *    c. 第三方聚合源：Google S2 Favicon、DuckDuckGo、Icon Horse
+ * 4. 成功获取后，存入 R2 缓存并返回
+ * 5. 若全部失败，返回默认 SVG 地球占位符
  */
 
 const DEFAULT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`
 
-function extractHostname(input) {
-  if (!input) return ''
+function parseTarget(domainParam, urlParam) {
+  const rawInput = (urlParam || domainParam || '').trim()
+  if (!rawInput) return { hostname: '', origin: '', cacheKey: '' }
+
   try {
-    let raw = input.trim()
-    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
-      raw = 'https://' + raw
+    const normalized = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`
+    const parsed = new URL(normalized)
+    const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '')
+    const origin = parsed.origin
+    const portSuffix = parsed.port ? `_${parsed.port}` : ''
+    return {
+      hostname,
+      origin,
+      cacheKey: `icons/${hostname}${portSuffix}.png`
     }
-    const hostname = new URL(raw).hostname.toLowerCase()
-    return hostname.replace(/^www\./, '')
   } catch (e) {
-    return input.replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '').toLowerCase()
+    const hostname = rawInput.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/^www\./i, '').toLowerCase()
+    return {
+      hostname,
+      origin: hostname ? `https://${hostname}` : '',
+      cacheKey: hostname ? `icons/${hostname}.png` : ''
+    }
   }
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 3000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(url, {
+      redirect: 'follow',
       ...options,
       signal: controller.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
         ...(options.headers || {})
       }
     })
@@ -52,6 +61,94 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 3000) {
     clearTimeout(timeoutId)
     return null
   }
+}
+
+/**
+ * 从目标站点 HTML 中提取 <link rel="icon|shortcut icon|apple-touch-icon"> 链接
+ */
+async function discoverIconsFromHtml(origin) {
+  if (!origin) return []
+  const res = await fetchWithTimeout(
+    origin,
+    { headers: { 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8' } },
+    3000
+  )
+  if (!res || !res.ok) return []
+
+  const contentType = res.headers.get('content-type') || ''
+  if (!contentType.includes('text/html') && !contentType.includes('xhtml')) {
+    return []
+  }
+
+  let html = ''
+  try {
+    // 仅读取前 64KB，足够覆盖 <head>
+    html = (await res.text()).slice(0, 65536)
+  } catch (e) {
+    return []
+  }
+
+  const baseUrl = res.url || origin
+  const found = []
+  const linkTagRegex = /<link\b[^>]*>/gi
+  let match
+
+  while ((match = linkTagRegex.exec(html)) !== null) {
+    const tag = match[0]
+    const relMatch = tag.match(/\brel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    const rel = (relMatch?.[1] || relMatch?.[2] || relMatch?.[3] || '').toLowerCase()
+    if (!rel || !/\bicon\b|apple-touch-icon/.test(rel)) continue
+
+    const hrefMatch = tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i)
+    const href = (hrefMatch?.[1] || hrefMatch?.[2] || hrefMatch?.[3] || '').trim()
+    if (!href || href.startsWith('data:')) continue
+
+    try {
+      const absoluteUrl = new URL(href, baseUrl).href
+      // 优先 SVG / PNG / apple-touch-icon
+      const priority = rel.includes('apple-touch-icon')
+        ? 2
+        : (absoluteUrl.endsWith('.svg') || absoluteUrl.endsWith('.png') ? 1 : 3)
+      found.push({ url: absoluteUrl, priority })
+    } catch (e) {
+      // ignore invalid href
+    }
+  }
+
+  found.sort((a, b) => a.priority - b.priority)
+  return [...new Set(found.map(item => item.url))]
+}
+
+function isLikelyHtml(buf) {
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(buf.slice(0, 128)).trim().toLowerCase()
+  return head.startsWith('<!doctype html') || head.startsWith('<html') || head.startsWith('<head')
+}
+
+async function tryFetchImage(src) {
+  const res = await fetchWithTimeout(
+    src,
+    { headers: { 'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8' } },
+    3500
+  )
+  if (!res || !res.ok) return null
+
+  const cType = (res.headers.get('content-type') || '').toLowerCase()
+  if (cType.includes('text/html') || cType.includes('application/json')) return null
+
+  if (!cType.includes('image') && !cType.includes('icon') && !cType.includes('octet-stream') && !cType.includes('svg')) {
+    return null
+  }
+
+  const buf = await res.arrayBuffer()
+  if (!buf || buf.byteLength <= 40) return null
+  if (isLikelyHtml(buf)) return null
+
+  let resolvedType = cType.split(';')[0].trim()
+  if (!resolvedType || resolvedType === 'application/octet-stream') {
+    resolvedType = src.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'
+  }
+
+  return { buffer: buf, contentType: resolvedType }
 }
 
 export async function onRequest(context) {
@@ -79,7 +176,7 @@ export async function onRequest(context) {
   const urlParam = reqUrl.searchParams.get('url')
   const refresh = reqUrl.searchParams.get('refresh') === '1'
 
-  const hostname = extractHostname(domainParam || urlParam)
+  const { hostname, origin, cacheKey } = parseTarget(domainParam, urlParam)
 
   if (!hostname) {
     return new Response(DEFAULT_SVG, {
@@ -92,12 +189,10 @@ export async function onRequest(context) {
     })
   }
 
-  const r2Key = `icons/${hostname}.png`
-
   // 1. 如果不是强制刷新，且已绑定 R2，优先从 R2 缓存读取
-  if (!refresh && env.NAV_IMAGES) {
+  if (!refresh && env.NAV_IMAGES && cacheKey) {
     try {
-      const cached = await env.NAV_IMAGES.get(r2Key)
+      const cached = await env.NAV_IMAGES.get(cacheKey)
       if (cached) {
         const headers = new Headers()
         cached.writeHttpMetadata(headers)
@@ -111,45 +206,32 @@ export async function onRequest(context) {
     }
   }
 
-  // 2. 服务端在不受限的海外网络抓取图标
+  // 2. 优先从站点本身发现图标（解析 HTML <link rel="icon"> + 常见根目录图标），避免第三方源返回默认地球图标
+  const htmlIcons = await discoverIconsFromHtml(origin)
   const candidateSources = [
-    // 优先：Google Favicon 128px（高清稳定）
+    ...htmlIcons,
+    `${origin}/favicon.svg`,
+    `${origin}/favicon.png`,
+    `${origin}/favicon.ico`,
+    // 第三方兜底源
     `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`,
-    // 备选 1：DuckDuckGo 图标服务
     `https://icons.duckduckgo.com/ip3/${hostname}.ico`,
-    // 备选 2：网站原生 /favicon.ico
-    `https://${hostname}/favicon.ico`,
-    // 备选 3：Icon Horse
     `https://icon.horse/icon/${hostname}`
   ]
 
-  let imageBuffer = null
-  let contentType = 'image/png'
-
-  for (const src of candidateSources) {
-    const res = await fetchWithTimeout(src, {}, 3500)
-    if (res && res.ok) {
-      const cType = res.headers.get('content-type') || ''
-      // 必须是图片格式且状态码正常
-      if (cType.includes('image') || cType.includes('icon') || cType.includes('octet-stream')) {
-        const buf = await res.arrayBuffer()
-        // 过滤空响应或过小（< 40 字节多为损坏数据）
-        if (buf && buf.byteLength > 40) {
-          imageBuffer = buf
-          contentType = cType.includes('image') ? cType : 'image/png'
-          break
-        }
-      }
-    }
+  let fetched = null
+  for (const src of [...new Set(candidateSources)]) {
+    fetched = await tryFetchImage(src)
+    if (fetched) break
   }
 
   // 3. 如果成功抓取到图片，保存至 R2 并返回
-  if (imageBuffer) {
-    if (env.NAV_IMAGES) {
+  if (fetched) {
+    if (env.NAV_IMAGES && cacheKey) {
       try {
-        await env.NAV_IMAGES.put(r2Key, imageBuffer, {
+        await env.NAV_IMAGES.put(cacheKey, fetched.buffer, {
           httpMetadata: {
-            contentType: contentType
+            contentType: fetched.contentType
           },
           customMetadata: {
             domain: hostname,
@@ -161,22 +243,22 @@ export async function onRequest(context) {
       }
     }
 
-    return new Response(imageBuffer, {
+    return new Response(fetched.buffer, {
       status: 200,
       headers: {
-        'Content-Type': contentType,
+        'Content-Type': fetched.contentType,
         'Cache-Control': 'public, max-age=2592000, immutable',
         'Access-Control-Allow-Origin': '*'
       }
     })
   }
 
-  // 4. 全部失败，返回默认 SVG
+  // 4. 全部失败，返回默认 SVG（仅短缓存 1 小时，便于后续恢复）
   return new Response(DEFAULT_SVG, {
     status: 200,
     headers: {
       'Content-Type': 'image/svg+xml',
-      'Cache-Control': 'public, max-age=86400',
+      'Cache-Control': 'public, max-age=3600',
       'Access-Control-Allow-Origin': '*'
     }
   })
