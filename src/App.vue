@@ -4,11 +4,11 @@
     <!-- ✅ 动态背景图 (由主题控制) -->
     <div 
       class="fixed inset-0 bg-cover bg-center pointer-events-none transition-all duration-700"
-      style="background-image: var(--bg-image); opacity: var(--bg-opacity); mix-blend-mode: overlay;"
+      style="background-image: var(--bg-image); opacity: var(--bg-opacity); filter: saturate(var(--bg-saturation)) brightness(var(--bg-brightness, 100%)); mix-blend-mode: overlay;"
     ></div>
     
     <!-- 这一层是加深遮罩，防止背景太亮导致文字看不清 -->
-    <div class="fixed inset-0 bg-black/10 pointer-events-none"></div>
+    <div class="fixed inset-0 pointer-events-none transition-colors duration-500" style="background: var(--page-overlay);"></div>
     
     <div class="relative z-10 flex-1 flex flex-col items-center py-4 sm:py-8 px-2 sm:px-4">
       
@@ -3597,36 +3597,6 @@ watch(filteredItems, () => {
 </script>
 
 <style>
-/* CSS 变量 */
-:root {
-  /* 主色调 */
-  --primary-from: 59 130 246;
-  --primary-to: 14 165 233;
-
-  /* 背景相关 */
-  --bg-image: none;
-  --bg-image-opacity: 0;
-  --bg-saturation: 100%;
-  --bg-overlay: rgba(0, 0, 0, 0.1);
-
-  /* 玻璃效果 */
-  --glass-blur: 12px;
-  --glass-bg-opacity: 0.7;
-  --glass-border: rgba(255, 255, 255, 0.1);
-
-  /* 文字颜色 */
-  --text-primary: #f3f4f6;
-  --text-secondary: #9ca3af;
-}
-
-/* 浅色模式覆盖 */
-.light {
-  --text-primary: #1f2937;
-  --text-secondary: #4b5563;
-  --glass-bg-opacity: 0.85;
-  --bg-overlay: rgba(0, 0, 0, 0.05);
-}
-
 /* 拖拽样式 */
 .ghost-card {
   opacity: 0.4;

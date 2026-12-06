@@ -7,7 +7,7 @@
       densityCardClass,
       batchMode && selected
         ? 'bg-primary/20 border-primary ring-2 ring-primary/50 shadow-lg shadow-primary/25'
-        : (isFavorite ? 'bg-gradient-to-br from-primary/40 to-secondary/40 border-primary/50 shadow-lg shadow-primary/20' : 'bg-white/40 dark:bg-gray-900/60 border-black/5 dark:border-white/10 hover:border-primary/50'),
+        : (isFavorite ? 'bg-gradient-to-br from-primary/40 to-secondary/40 border-primary/50 shadow-lg shadow-primary/20' : 'nav-card-surface hover:border-primary/50'),
       batchMode ? '' : 'hover:-translate-y-2 hover:shadow-2xl hover:shadow-primary/30'
     ]"
   >

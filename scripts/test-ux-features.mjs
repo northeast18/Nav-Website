@@ -14,6 +14,14 @@ import {
   buildBackupPayload,
   parseBackupImport
 } from '../src/utils/categories.js'
+import {
+  THEME_PRESETS,
+  FLAT_THEME_PRESETS,
+  GLASS_THEME_PRESETS,
+  THEME_PRESET_MAP,
+  hexToRgbSpace,
+  hexToRgba
+} from '../src/utils/themePresets.js'
 
 function createD1Mock(schemaSql) {
   const db = new DatabaseSync(':memory:')
@@ -366,6 +374,26 @@ async function runTests() {
     assert.equal(parsedSun.websites.length, 1)
     assert.equal(parsedSun.websites[0].category, '自托管服务')
     assert.equal(parsedSun.websites[0].lanUrl, 'http://192.168.1.10:9000')
+  })
+
+  await test('themePresets.js exports 22 curated themes (9 flat Morandi + 13 glass gradient) with valid colors', async () => {
+    assert.equal(THEME_PRESETS.length, 22)
+    assert.equal(FLAT_THEME_PRESETS.length, 9)
+    assert.equal(GLASS_THEME_PRESETS.length, 13)
+    assert.equal(Object.keys(THEME_PRESET_MAP).length, 22)
+
+    const hexRe = /^#[0-9a-f]{6}$/i
+    for (const p of THEME_PRESETS) {
+      assert.ok(p.id && p.label && p.description)
+      assert.ok(p.light?.value && p.dark?.value)
+      assert.match(p.accentColor, hexRe)
+      assert.match(p.darkAccentColor, hexRe)
+      assert.match(p.cardBackgroundColor, hexRe)
+      assert.match(p.darkCardBackgroundColor, hexRe)
+    }
+
+    assert.equal(hexToRgbSpace('#3b82f6'), '59 130 246')
+    assert.equal(hexToRgba('#0f172a', 0.5), 'rgba(15, 23, 42, 0.5)')
   })
 
   console.log(`\nAll ${passed} UX & feature tests passed!`)

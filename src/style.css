@@ -10,8 +10,9 @@ body {
   -moz-osx-font-smoothing: grayscale;
 
   min-height: 100vh;
-  /* 默认背景：深色渐变 (Slate 950 -> Slate 900) - 更纯净的深色背景 */
-  background: linear-gradient(to bottom right, rgb(var(--page-bg-from)), rgb(var(--page-bg-to)));
+  /* 默认背景或 22 套预设多层渐变/纯色 */
+  background: var(--page-background, linear-gradient(to bottom right, rgb(var(--page-bg-from)), rgb(var(--page-bg-to))));
+  background-attachment: fixed;
   color: var(--text-primary);
 }
 
@@ -21,9 +22,15 @@ body {
   --primary-to: 14 165 233;
   --page-bg-from: 2 6 23;
   --page-bg-to: 15 23 42;
+  --page-background: linear-gradient(to bottom right, rgb(2 6 23), rgb(15 23 42));
+  --page-overlay: rgba(0, 0, 0, 0.1);
+  --card-bg: rgba(15, 23, 42, 0.58);
+  --card-blur: 8px;
+  --card-border: rgba(255, 255, 255, 0.1);
   --bg-image: none;
   --bg-image-opacity: 0;
   --bg-saturation: 100%;
+  --bg-brightness: 100%;
   --bg-overlay: rgba(0, 0, 0, 0.1);
   --glass-blur: 8px;
   --glass-bg-opacity: 0.7;
@@ -35,8 +42,11 @@ body {
 .light {
   --text-primary: #1e293b;
   --text-secondary: #64748b;
+  --card-bg: rgba(255, 255, 255, 0.72);
+  --card-border: rgba(15, 23, 42, 0.08);
   --glass-bg-opacity: 0.85;
   --bg-overlay: rgba(0, 0, 0, 0.08);
+  --page-overlay: rgba(0, 0, 0, 0.03);
   --glass-border: rgba(0, 0, 0, 0.08);
 }
 
@@ -57,6 +67,14 @@ body {
   cursor: grabbing !important;
 }
 @layer components {
+  /* 导航卡片主题表面（支持 22 套主题的毛玻璃与莫兰迪纸感扁平质感） */
+  .nav-card-surface {
+    background-color: var(--card-bg);
+    backdrop-filter: blur(var(--card-blur));
+    -webkit-backdrop-filter: blur(var(--card-blur));
+    border-color: var(--card-border);
+  }
+
   /* 基础玻璃面板 */
   .glass-panel {
     @apply bg-white/90 dark:bg-gray-800/95 border border-gray-200 dark:border-white/10 shadow-xl backdrop-blur-md;

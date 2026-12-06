@@ -1,5 +1,6 @@
 import { ref, watch, onMounted } from 'vue'
 import { isSafeHttpUrl } from '../utils/categories'
+import { THEME_PRESET_MAP, hexToRgbSpace, hexToRgba } from '../utils/themePresets'
 
 // 预设主题色 (Updated to space-separated RGB for Tailwind opacity support)
 const PRESET_COLORS = {
@@ -88,6 +89,7 @@ const PRESET_COLORS = {
 
 const DEFAULT_SETTINGS = {
   mode: 'dark',
+  themePreset: '',
   primaryColor: 'minimal',
   backgroundType: 'default',
   bgImage: '',
@@ -193,66 +195,91 @@ const applyTheme = () => {
   const s = settings.value
 
   // 1. 设置模式 (Dark/Light)
-  if (s.mode === 'auto') {
-    if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      root.classList.add('dark')
-    } else {
-      root.classList.remove('dark')
-    }
+  const isDark = s.mode === 'auto'
+    ? (window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true)
+    : s.mode === 'dark'
+
+  root.classList.toggle('dark', isDark)
+  root.classList.toggle('light', !isDark)
+
+  const blurPx = Math.floor((s.glassEffect / 100) * 20) // 0px to 20px
+  const bgOpacity = 0.3 + (s.glassEffect / 100) * 0.6   // 0.3 to 0.9
+
+  const activePreset = s.themePreset ? THEME_PRESET_MAP[s.themePreset] : null
+
+  if (activePreset) {
+    // 2A. 22 套精选主题（多层径向光晕毛玻璃 / 纸感莫兰迪）
+    const bgConfig = isDark ? activePreset.dark : activePreset.light
+    root.style.setProperty('--page-background', bgConfig.value)
+
+    const accentHex = isDark ? activePreset.darkAccentColor : activePreset.accentColor
+    const accentRgb = hexToRgbSpace(accentHex)
+    root.style.setProperty('--primary-from', accentRgb)
+    root.style.setProperty('--primary-to', accentRgb)
+
+    const cardHex = isDark ? activePreset.darkCardBackgroundColor : activePreset.cardBackgroundColor
+    const cardOpacity = activePreset.surface === 'flat'
+      ? activePreset.cardBackgroundOpacity
+      : (0.22 + (s.glassEffect / 100) * 0.55)
+    root.style.setProperty('--card-bg', hexToRgba(cardHex, cardOpacity))
+    root.style.setProperty('--card-blur', activePreset.surface === 'flat' ? '0px' : `${blurPx}px`)
+    root.style.setProperty('--card-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.08)')
+    root.style.setProperty('--text-primary', isDark ? activePreset.darkCardTitleColor : activePreset.lightCardTitleColor)
+    root.style.setProperty('--text-secondary', isDark ? activePreset.darkCardDescriptionColor : activePreset.lightCardDescriptionColor)
+    root.style.setProperty('--page-overlay', bgConfig.mask > 0 ? hexToRgba(bgConfig.maskColor, bgConfig.mask) : 'transparent')
   } else {
-    if (s.mode === 'dark') {
-      root.classList.add('dark')
+    // 2B. 经典单色 / 自定义主题色
+    let fromColor, toColor
+    let bgFrom, bgTo
+
+    if (PRESET_COLORS[s.primaryColor]) {
+      const preset = PRESET_COLORS[s.primaryColor]
+      fromColor = preset.from
+      toColor = preset.to
+
+      const bg = isDark ? preset.bg.dark : preset.bg.light
+      const brightnessFactor = s.bgBrightness / 100
+
+      bgFrom = adjustBrightness(bg.from, brightnessFactor, isDark)
+      bgTo = adjustBrightness(bg.to, brightnessFactor, isDark)
+    } else if (typeof s.primaryColor === 'string' && s.primaryColor.startsWith('#')) {
+      fromColor = hexToRgbSpace(s.primaryColor)
+      toColor = fromColor
+
+      const brightnessFactor = s.bgBrightness / 100
+      const { from: dynamicBgFrom, to: dynamicBgTo } = getDynamicBg(fromColor, isDark, brightnessFactor)
+      bgFrom = dynamicBgFrom
+      bgTo = dynamicBgTo
     } else {
-      root.classList.remove('dark')
+      const preset = PRESET_COLORS.tech
+      fromColor = preset.from
+      toColor = preset.to
+      const bg = isDark ? preset.bg.dark : preset.bg.light
+      const brightnessFactor = s.bgBrightness / 100
+
+      bgFrom = adjustBrightness(bg.from, brightnessFactor, isDark)
+      bgTo = adjustBrightness(bg.to, brightnessFactor, isDark)
     }
+
+    root.style.setProperty('--primary-from', fromColor)
+    root.style.setProperty('--primary-to', toColor)
+    root.style.setProperty('--page-bg-from', bgFrom)
+    root.style.setProperty('--page-bg-to', bgTo)
+    root.style.setProperty('--page-background', `linear-gradient(to bottom right, rgb(${bgFrom}), rgb(${bgTo}))`)
+    root.style.setProperty(
+      '--card-bg',
+      isDark
+        ? hexToRgba('#0f172a', 0.45 + (s.glassEffect / 100) * 0.35)
+        : hexToRgba('#ffffff', 0.45 + (s.glassEffect / 100) * 0.45)
+    )
+    root.style.setProperty('--card-blur', `${blurPx}px`)
+    root.style.setProperty('--card-border', isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.06)')
+    root.style.setProperty('--text-primary', isDark ? '#f8fafc' : '#1e293b')
+    root.style.setProperty('--text-secondary', isDark ? '#94a3b8' : '#64748b')
+    root.style.setProperty('--page-overlay', isDark ? 'rgba(0, 0, 0, 0.1)' : 'rgba(0, 0, 0, 0.03)')
   }
 
-  // 2. 设置主题色 (CSS Variables)
-  let fromColor, toColor
-  let bgFrom, bgTo
-
-  const isDark = root.classList.contains('dark')
-
-  if (PRESET_COLORS[s.primaryColor]) {
-    const preset = PRESET_COLORS[s.primaryColor]
-    fromColor = preset.from
-    toColor = preset.to
-
-    const bg = isDark ? preset.bg.dark : preset.bg.light
-    const brightnessFactor = s.bgBrightness / 100
-
-    bgFrom = adjustBrightness(bg.from, brightnessFactor, isDark)
-    bgTo = adjustBrightness(bg.to, brightnessFactor, isDark)
-  } else if (s.primaryColor.startsWith('#')) {
-    const hexToRgb = (hex) => {
-      const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex)
-      return result ? `${parseInt(result[1], 16)} ${parseInt(result[2], 16)} ${parseInt(result[3], 16)}` : '59 130 246'
-    }
-    fromColor = hexToRgb(s.primaryColor)
-    toColor = hexToRgb(s.primaryColor)
-
-    // 使用动态背景调和逻辑计算出与主题色般配的背景色
-    const brightnessFactor = s.bgBrightness / 100
-    const { from: dynamicBgFrom, to: dynamicBgTo } = getDynamicBg(fromColor, isDark, brightnessFactor)
-    bgFrom = dynamicBgFrom
-    bgTo = dynamicBgTo
-  } else {
-    const preset = PRESET_COLORS.tech
-    fromColor = preset.from
-    toColor = preset.to
-    const bg = isDark ? preset.bg.dark : preset.bg.light
-    const brightnessFactor = s.bgBrightness / 100
-
-    bgFrom = adjustBrightness(bg.from, brightnessFactor, isDark)
-    bgTo = adjustBrightness(bg.to, brightnessFactor, isDark)
-  }
-
-  root.style.setProperty('--primary-from', fromColor)
-  root.style.setProperty('--primary-to', toColor)
-  root.style.setProperty('--page-bg-from', bgFrom)
-  root.style.setProperty('--page-bg-to', bgTo)
-
-  // 3. 设置背景 (Handle in style.css or App.vue via var)
+  // 3. 设置背景图片
   if (s.backgroundType === 'custom' && s.bgImage) {
     root.style.setProperty('--bg-image', `url('${s.bgImage}')`)
     root.style.setProperty('--bg-opacity', '1')
@@ -265,12 +292,9 @@ const applyTheme = () => {
   }
 
   root.style.setProperty('--bg-saturation', `${s.saturation}%`)
+  root.style.setProperty('--bg-brightness', `${s.bgBrightness}%`)
 
   // 4. 设置玻璃效果
-  // Map 0-100 range to useful CSS values
-  const blurPx = Math.floor((s.glassEffect / 100) * 20) // 0px to 20px
-  const bgOpacity = 0.3 + (s.glassEffect / 100) * 0.6   // 0.3 to 0.9
-
   root.style.setProperty('--glass-blur', `${blurPx}px`)
   root.style.setProperty('--glass-bg-opacity', bgOpacity)
 
@@ -300,6 +324,20 @@ const setDefaultBackground = () => {
   settings.value.bgImage = ''
 }
 
+const selectThemePreset = (presetId) => {
+  settings.value.themePreset = presetId
+  if (settings.value.backgroundType !== 'custom') {
+    settings.value.backgroundType = 'preset'
+  }
+}
+
+const clearThemePreset = () => {
+  settings.value.themePreset = ''
+  if (settings.value.backgroundType === 'preset') {
+    settings.value.backgroundType = 'default'
+  }
+}
+
 const resetDefaultSettings = () => {
   settings.value = {
     ...DEFAULT_SETTINGS,
@@ -311,6 +349,7 @@ const exportPreferences = () => {
   const s = settings.value
   return {
     mode: s.mode,
+    themePreset: s.themePreset || '',
     primaryColor: s.primaryColor,
     backgroundType: s.backgroundType === 'custom' ? 'default' : s.backgroundType,
     saturation: s.saturation,
@@ -328,7 +367,14 @@ const applyPreferences = (prefs) => {
   if (!prefs || typeof prefs !== 'object') return
   const next = { ...settings.value }
   if (['auto', 'dark', 'light'].includes(prefs.mode)) next.mode = prefs.mode
+  if (typeof prefs.themePreset === 'string' && (prefs.themePreset === '' || THEME_PRESET_MAP[prefs.themePreset])) {
+    next.themePreset = prefs.themePreset
+    if (prefs.themePreset && next.backgroundType !== 'custom') {
+      next.backgroundType = 'preset'
+    }
+  }
   if (typeof prefs.primaryColor === 'string' && prefs.primaryColor.trim()) next.primaryColor = prefs.primaryColor.trim()
+  if (['default', 'none', 'preset'].includes(prefs.backgroundType)) next.backgroundType = prefs.backgroundType
   if (typeof prefs.saturation === 'number') next.saturation = Math.min(200, Math.max(0, prefs.saturation))
   if (typeof prefs.glassEffect === 'number') next.glassEffect = Math.min(100, Math.max(0, prefs.glassEffect))
   if (typeof prefs.bgBrightness === 'number') next.bgBrightness = Math.min(130, Math.max(70, prefs.bgBrightness))
@@ -388,6 +434,8 @@ export function useTheme() {
     handleBackgroundUpload,
     resetBackground,
     setDefaultBackground,
+    selectThemePreset,
+    clearThemePreset,
     resetDefaultSettings,
     exportPreferences,
     applyPreferences

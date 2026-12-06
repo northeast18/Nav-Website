@@ -62,17 +62,82 @@
               </div>
             </div>
 
-            <!-- 2. 主题色选择 -->
+            <!-- 2. 精选内置主题（22 套：13 光晕毛玻璃 + 9 纸感莫兰迪） -->
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h4 class="text-sm font-semibold text-gray-300">精选内置主题 (22 套)</h4>
+                <div class="flex bg-gray-900/60 p-0.5 rounded-lg border border-white/5 text-[11px]">
+                  <button
+                    type="button"
+                    @click="presetCategory = 'glass'"
+                    class="px-2 py-1 rounded-md transition-colors"
+                    :class="presetCategory === 'glass' ? 'bg-primary text-white' : 'text-gray-400 hover:text-white'"
+                  >
+                    光晕毛玻璃 (13)
+                  </button>
+                  <button
+                    type="button"
+                    @click="presetCategory === 'flat'"
+                    class="px-2 py-1 rounded-md transition-colors"
+                    :class="presetCategory === 'flat' ? 'bg-primary text-white' : 'text-gray-400 hover:text-white'"
+                  >
+                    纸感莫兰迪 (9)
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-3 gap-2">
+                <button
+                  v-for="preset in displayedPresets"
+                  :key="preset.id"
+                  type="button"
+                  @click="selectThemePreset(preset.id)"
+                  :title="preset.description"
+                  class="group relative rounded-xl p-1.5 border text-left transition-all overflow-hidden"
+                  :class="settings.themePreset === preset.id
+                    ? 'border-primary ring-2 ring-primary/50 scale-[1.02] shadow-lg'
+                    : 'border-white/10 hover:border-white/30'"
+                >
+                  <div
+                    class="w-full h-11 rounded-lg p-1.5 flex items-end justify-between border border-white/10"
+                    :style="{ background: isPreviewDark ? preset.dark.value : preset.light.value }"
+                  >
+                    <div
+                      class="w-7 h-5 rounded border border-white/15"
+                      :style="{
+                        backgroundColor: hexToRgba(
+                          isPreviewDark ? preset.darkCardBackgroundColor : preset.cardBackgroundColor,
+                          preset.surface === 'flat' ? 0.92 : 0.45
+                        )
+                      }"
+                    ></div>
+                    <span
+                      class="w-3 h-3 rounded-full border border-white/40 shadow"
+                      :style="{ backgroundColor: isPreviewDark ? preset.darkAccentColor : preset.accentColor }"
+                    ></span>
+                  </div>
+                  <div class="mt-1 px-0.5 flex items-center justify-between gap-1">
+                    <span class="text-[11px] font-medium text-gray-200 truncate">{{ preset.label }}</span>
+                    <span v-if="settings.themePreset === preset.id" class="text-[10px] text-primary font-bold">✓</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- 3. 经典单色与自定义强调色 -->
             <div>
-              <h4 class="text-sm font-semibold text-gray-300 mb-2.5">主题颜色</h4>
+              <div class="flex items-center justify-between mb-2.5">
+                <h4 class="text-sm font-semibold text-gray-300">经典单色 / 自定义色</h4>
+                <span v-if="settings.themePreset" class="text-[11px] text-gray-400">点击下方将切换回经典单色</span>
+              </div>
               <div class="flex flex-wrap gap-2 mb-3">
                 <button
                   v-for="(color, key) in PRESET_COLORS"
                   :key="key"
                   type="button"
-                  @click="settings.primaryColor = key"
+                  @click="pickClassicColor(key)"
                   class="w-8 h-8 rounded-full border-2 transition-all duration-300 hover:scale-110"
-                  :class="settings.primaryColor === key ? 'border-white scale-110 shadow-lg' : 'border-white/20'"
+                  :class="!settings.themePreset && settings.primaryColor === key ? 'border-white scale-110 shadow-lg' : 'border-white/20'"
                   :style="{ background: `linear-gradient(135deg, rgb(${color.from}), rgb(${color.to}))` }"
                   :title="color.name"
                 ></button>
@@ -82,31 +147,42 @@
                   v-model="customColor"
                   type="color"
                   class="w-10 h-10 rounded cursor-pointer border-0 bg-transparent"
-                  @input="settings.primaryColor = customColor"
+                  @input="pickCustomHexColor"
                 >
                 <span class="text-sm text-gray-400">自定义颜色 ({{ customColor }})</span>
               </div>
             </div>
 
-            <!-- 3. 背景设置 -->
+            <!-- 4. 背景设置 -->
             <div>
               <h4 class="text-sm font-semibold text-gray-300 mb-2.5">背景图片</h4>
               <div class="space-y-3">
-                <div class="grid grid-cols-3 gap-2">
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button
+                    v-if="settings.themePreset"
+                    type="button"
+                    @click="settings.backgroundType = 'preset'"
+                    class="px-2.5 py-2 rounded-lg text-xs font-medium transition-all border"
+                    :class="settings.backgroundType === 'preset'
+                      ? 'bg-primary/80 border-primary/50 text-white'
+                      : 'bg-gray-700/40 border-white/5 text-gray-400'"
+                  >
+                    跟随主题
+                  </button>
                   <button
                     type="button"
                     @click="setDefaultBackground"
-                    class="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all border"
+                    class="px-2.5 py-2 rounded-lg text-xs font-medium transition-all border"
                     :class="settings.backgroundType === 'default'
                       ? 'bg-primary/80 border-primary/50 text-white'
                       : 'bg-gray-700/40 border-white/5 text-gray-400'"
                   >
-                    默认背景
+                    默认壁纸
                   </button>
                   <button
                     type="button"
                     @click="resetBackground"
-                    class="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all border"
+                    class="px-2.5 py-2 rounded-lg text-xs font-medium transition-all border"
                     :class="settings.backgroundType === 'none'
                       ? 'bg-primary/80 border-primary/50 text-white'
                       : 'bg-gray-700/40 border-white/5 text-gray-400'"
@@ -114,7 +190,7 @@
                     纯色极简
                   </button>
                   <label
-                    class="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all border text-center cursor-pointer"
+                    class="px-2.5 py-2 rounded-lg text-xs font-medium transition-all border text-center cursor-pointer"
                     :class="settings.backgroundType === 'custom'
                       ? 'bg-primary/80 border-primary/50 text-white'
                       : 'bg-gray-700/40 border-white/5 text-gray-400'"
@@ -403,10 +479,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useTheme } from '../composables/useTheme'
 import { searchEngines as builtinEngines } from '../data'
 import { isSafeHttpUrl } from '../utils/categories'
+import { FLAT_THEME_PRESETS, GLASS_THEME_PRESETS, THEME_PRESET_MAP, hexToRgba } from '../utils/themePresets'
 
 const props = defineProps({
   show: Boolean,
@@ -424,14 +501,40 @@ const {
   handleBackgroundUpload,
   resetBackground,
   setDefaultBackground,
+  selectThemePreset,
+  clearThemePreset,
   resetDefaultSettings
 } = useTheme()
 
 const activeTab = ref('appearance')
+const presetCategory = ref('glass')
 const customColor = ref('#9333ea')
 const snapshot = ref(null)
 const engineError = ref('')
 const newEngine = reactive({ name: '', url: '' })
+
+const displayedPresets = computed(() => {
+  return presetCategory.value === 'flat' ? FLAT_THEME_PRESETS : GLASS_THEME_PRESETS
+})
+
+const isPreviewDark = computed(() => {
+  if (settings.value.mode === 'auto') {
+    return typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  }
+  return settings.value.mode === 'dark'
+})
+
+const pickClassicColor = (key) => {
+  clearThemePreset()
+  settings.value.primaryColor = key
+}
+
+const pickCustomHexColor = () => {
+  clearThemePreset()
+  settings.value.primaryColor = customColor.value
+}
 
 const tabs = [
   { id: 'appearance', label: '外观主题' },
@@ -462,6 +565,10 @@ watch(() => props.show, (visible) => {
   if (visible) {
     snapshot.value = JSON.parse(JSON.stringify(settings.value))
     activeTab.value = props.initialTab || 'appearance'
+    const currentPreset = settings.value.themePreset ? THEME_PRESET_MAP[settings.value.themePreset] : null
+    if (currentPreset) {
+      presetCategory.value = currentPreset.surface === 'flat' ? 'flat' : 'glass'
+    }
     engineError.value = ''
   }
 })
