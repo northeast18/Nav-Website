@@ -2149,10 +2149,10 @@ const toggleTopSubmenu = (groupNode, event) => {
     const groupRect = groupEl.getBoundingClientRect()
     const shellRect = shellEl.getBoundingClientRect()
     const rawLeft = groupRect.left - shellRect.left
-    const maxLeft = Math.max(6, shellRect.width - 196)
-    topSubmenuLeft.value = Math.max(6, Math.min(rawLeft, maxLeft))
+    const maxLeft = Math.max(4, shellRect.width - 140)
+    topSubmenuLeft.value = Math.max(4, Math.min(rawLeft, maxLeft))
   } else {
-    topSubmenuLeft.value = 6
+    topSubmenuLeft.value = 4
   }
   openTopSubmenuGroup.value = groupNode.group
 }
