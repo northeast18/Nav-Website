@@ -32,6 +32,8 @@ export async function onRequest(context) {
     const categoryOrder = await env.NAV_KV.get(`categoryOrder:${user.userId}`, 'json')
     const visits = await env.NAV_KV.get(`visits:${user.userId}`, 'json')
     const clicks = await env.NAV_KV.get(`clicks:${user.userId}`, 'json')
+    const pinned = await env.NAV_KV.get(`pinned:${user.userId}`, 'json')
+    const preferences = await env.NAV_KV.get(`preferences:${user.userId}`, 'json')
     const timestamp = await env.NAV_KV.get(`timestamp:${user.userId}`)
 
     return jsonResponse({
@@ -40,6 +42,8 @@ export async function onRequest(context) {
       categoryOrder: categoryOrder || [],
       visits: visits || {},
       clicks: clicks || {},
+      pinned: pinned || [],
+      preferences: preferences || null,
       timestamp: timestamp ? parseInt(timestamp) : null
     })
   } catch (error) {

@@ -1,7 +1,19 @@
 <template>
-  <div class="flex justify-between items-center mb-3 px-2">
+  <div class="flex justify-between items-center mb-3 px-2 gap-2">
     <!-- 左侧按钮组 -->
-    <div class="flex gap-2">
+    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <!-- 侧边栏移动端抽屉开关 -->
+      <button
+        v-if="layout === 'sidebar'"
+        @click="$emit('toggle-mobile-sidebar')"
+        class="md:hidden glass-button-primary"
+        title="展开分类导航"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h16" />
+        </svg>
+      </button>
+
       <!-- 云同步按钮（仅图标） -->
       <button
         @click="$emit('open-sync')"
@@ -13,11 +25,11 @@
         </svg>
       </button>
 
-      <!-- 主题设置按钮 -->
+      <!-- 外观与布局设置中心按钮 -->
       <button
         @click="$emit('open-theme')"
         class="glass-button-primary"
-        title="主题设置"
+        title="外观与布局设置中心"
       >
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01" />
@@ -68,10 +80,35 @@
       <button
         @click="$emit('open-import')"
         class="glass-button-primary"
-        title="导入书签"
+        title="导入浏览器书签"
       >
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+        </svg>
+      </button>
+
+      <!-- 数据备份与恢复按钮 -->
+      <button
+        @click="$emit('open-backup')"
+        class="glass-button-primary"
+        title="数据备份与恢复 (JSON / Sun-Panel)"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+        </svg>
+      </button>
+
+      <!-- 批量管理按钮 -->
+      <button
+        @click="$emit('toggle-batch')"
+        class="glass-button"
+        :class="isBatchMode
+          ? 'bg-gradient-to-r from-cyan-500 to-blue-500 border-cyan-400 text-white shadow-lg shadow-cyan-500/30'
+          : 'bg-black/5 dark:bg-white/10 border-black/10 dark:border-white/20 text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/20 hover:text-gray-900 dark:hover:text-white'"
+        :title="isBatchMode ? '退出批量管理' : '批量管理书签'"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
         </svg>
       </button>
 
@@ -127,8 +164,32 @@ defineProps({
   isAdminBaseMode: {
     type: Boolean,
     default: false
+  },
+  isBatchMode: {
+    type: Boolean,
+    default: false
+  },
+  layout: {
+    type: String,
+    default: 'top'
+  },
+  siteTitle: {
+    type: String,
+    default: '我的私人导航'
   }
 })
 
-defineEmits(['open-sync', 'open-theme', 'open-password-management', 'toggle-admin-base-mode', 'toggle-edit', 'open-import', 'open-add-website', 'auto-fill-icons'])
+defineEmits([
+  'open-sync',
+  'open-theme',
+  'open-password-management',
+  'toggle-admin-base-mode',
+  'toggle-edit',
+  'open-import',
+  'open-backup',
+  'toggle-batch',
+  'toggle-mobile-sidebar',
+  'open-add-website',
+  'auto-fill-icons'
+])
 </script>

@@ -38,6 +38,12 @@ export async function onRequest(context) {
     await env.NAV_KV.put(`categoryOrder:${user.userId}`, JSON.stringify(data.categoryOrder || []))
     await env.NAV_KV.put(`visits:${user.userId}`, JSON.stringify(data.visits || {}))
     await env.NAV_KV.put(`clicks:${user.userId}`, JSON.stringify(data.clicks || {}))
+    if (Array.isArray(data.pinned)) {
+      await env.NAV_KV.put(`pinned:${user.userId}`, JSON.stringify(data.pinned))
+    }
+    if (data.preferences && typeof data.preferences === 'object') {
+      await env.NAV_KV.put(`preferences:${user.userId}`, JSON.stringify(data.preferences))
+    }
     await env.NAV_KV.put(`timestamp:${user.userId}`, timestamp.toString())
 
     return jsonResponse({

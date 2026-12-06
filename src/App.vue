@@ -19,12 +19,18 @@
           :sync-status="syncStatus"
           :is-auto-filling="isAutoFilling"
           :is-admin-base-mode="isAdminBaseMode"
+          :is-batch-mode="isBatchMode"
+          :layout="themeSettings.layout"
+          :site-title="themeSettings.siteTitle"
           @open-sync="showSyncModal = true"
-          @open-theme="showThemeModal = true"
+          @open-theme="openThemeModal('appearance')"
           @open-password-management="openPasswordModalWithTab()"
           @toggle-admin-base-mode="toggleAdminBaseMode"
           @toggle-edit="toggleCategoryEditMode"
           @open-import="showBookmarkImport = true"
+          @open-backup="showBackupModal = true"
+          @toggle-batch="toggleBatchMode"
+          @toggle-mobile-sidebar="showMobileSidebar = !showMobileSidebar"
           @open-add-website="openAddWebsiteModal"
           @auto-fill-icons="autoFillIcons"
         />
@@ -48,12 +54,12 @@
           </button>
         </div>
 
-
-        <nav class="flex justify-center px-1">
+        <!-- 顶部导航模式：一级分组 / 编辑态平铺分类 -->
+        <nav v-if="themeSettings.layout !== 'sidebar'" class="flex flex-col items-center gap-1.5 px-1">
           <div class="flex flex-wrap justify-center gap-1 sm:gap-1.5 pb-1">
             <!-- 常用按钮 -->
             <button
-              @click="activeCategory = 'frequent'"
+              @click="selectTopCategory('frequent')"
               class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md"
               :class="activeCategory === 'frequent'
                 ? 'bg-primary border-primary text-white shadow-lg shadow-primary/30 scale-105'
@@ -64,7 +70,7 @@
 
             <!-- 我的收藏按钮 -->
             <button
-              @click="activeCategory = 'favorites'"
+              @click="selectTopCategory('favorites')"
               class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md flex items-center gap-0.5"
               :class="activeCategory === 'favorites'
                 ? 'bg-gradient-to-r from-primary-to to-primary border-primary-to text-white shadow-lg shadow-primary/30 scale-105'
@@ -76,40 +82,39 @@
               我的收藏
             </button>
 
-            <!-- 分类按钮（支持拖拽排序、编辑和删除） -->
-            <button
-              v-for="(item, index) in sortedNavItems"
-              :key="item.category"
-              :draggable="isCategoryEditModeActive"
-              @dragstart="onCategoryDragStart($event, index)"
-              @dragend="onCategoryDragEnd"
-              @dragover.prevent="onCategoryDragOver"
-              @dragenter="onCategoryDragEnter($event, index)"
-              @dragleave="onCategoryDragLeave"
-              @drop="onCategoryDrop($event, index)"
-              @click="handleCategoryClick(item)"
-              class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap relative"
-              :style="isCategoryEditModeActive ? 'cursor: grab; transition: all 0.2s;' : ''"
-              :class="[
-                activeCategory === item.category
-                  ? (item.category === '私密' ? 'bg-gradient-to-r from-red-600 to-orange-600 border-red-500' : 'bg-primary border-primary')
-                  : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10',
-                activeCategory === item.category
-                  ? 'text-white shadow-lg scale-105 ' + (item.category === '私密' ? 'shadow-red-500/30' : 'shadow-primary/30')
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30',
-                draggingCategoryIndex === index ? 'opacity-30 scale-95' : ''
-              ]"
-            >
-              <svg v-if="isCategoryEditModeActive" class="w-2.5 h-2.5 mr-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16" />
-              </svg>
-              <svg v-if="item.category === '私密'" class="w-3 h-3 flex-shrink-0" :class="activeCategory === item.category ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <span>{{ item.category }}</span>
+            <!-- 分类编辑模式：平铺展示所有分类并支持拖拽排序/重命名/删除 -->
+            <template v-if="isCategoryEditModeActive">
+              <button
+                v-for="(item, index) in sortedNavItems"
+                :key="item.category"
+                draggable="true"
+                @dragstart="onCategoryDragStart($event, index)"
+                @dragend="onCategoryDragEnd"
+                @dragover.prevent="onCategoryDragOver"
+                @dragenter="onCategoryDragEnter($event, index)"
+                @dragleave="onCategoryDragLeave"
+                @drop="onCategoryDrop($event, index)"
+                @click="handleCategoryClick(item)"
+                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap relative"
+                style="cursor: grab; transition: all 0.2s;"
+                :class="[
+                  activeCategory === item.category
+                    ? (item.category === '私密' ? 'bg-gradient-to-r from-red-600 to-orange-600 border-red-500' : 'bg-primary border-primary')
+                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10',
+                  activeCategory === item.category
+                    ? 'text-white shadow-lg scale-105 ' + (item.category === '私密' ? 'shadow-red-500/30' : 'shadow-primary/30')
+                    : 'text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30',
+                  draggingCategoryIndex === index ? 'opacity-30 scale-95' : ''
+                ]"
+              >
+                <svg class="w-2.5 h-2.5 mr-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16" />
+                </svg>
+                <svg v-if="item.category === '私密' || item.isPublic === false" class="w-3 h-3 flex-shrink-0" :class="activeCategory === item.category ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span>{{ item.category }}</span>
 
-              <!-- 编辑和删除按钮（仅在编辑模式显示） -->
-              <template v-if="isCategoryEditModeActive">
                 <button
                   @click.stop="editCategory(item.category)"
                   @mousedown.stop
@@ -132,113 +137,361 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
-              </template>
-            </button>
+              </button>
 
-            <!-- 新建分类按钮（仅在编辑模式显示） -->
+              <!-- 新建分类按钮 -->
+              <button
+                @click="createNewCategory"
+                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap border-dashed border-green-500/50 text-green-400 hover:bg-green-500/20 hover:border-green-500"
+              >
+                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>新建</span>
+              </button>
+            </template>
+
+            <!-- 常规模式：支持两级分类聚合 + 跨分类卡片拖拽投放 -->
+            <template v-else>
+              <button
+                v-for="groupNode in categoryTree"
+                :key="groupNode.group"
+                @click="handleGroupClick(groupNode)"
+                @dragover.prevent="onCategoryDropTargetOver($event, groupNode.categories[0].category)"
+                @dragleave="dragOverCategoryTarget = ''"
+                @drop="onCardDropToCategory($event, groupNode.categories[0].category)"
+                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-1 whitespace-nowrap relative"
+                :class="[
+                  isGroupActive(groupNode)
+                    ? (groupNode.group === '私密' ? 'bg-gradient-to-r from-red-600 to-orange-600 border-red-500 text-white shadow-lg shadow-red-500/30 scale-105' : 'bg-primary border-primary text-white shadow-lg shadow-primary/30 scale-105')
+                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10 text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30',
+                  dragOverCategoryTarget === groupNode.categories[0].category ? 'ring-2 ring-cyan-400 scale-105' : ''
+                ]"
+              >
+                <svg v-if="groupNode.group === '私密' || groupNode.categories.every(c => c.isPublic === false)" class="w-3 h-3 flex-shrink-0" :class="isGroupActive(groupNode) ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+                <span>{{ groupNode.group }}</span>
+                <svg v-if="groupNode.hasChildren" class="w-2.5 h-2.5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+            </template>
+          </div>
+
+          <!-- 二级子分类展开条（当当前选中的一级分组包含子分类时显示） -->
+          <div
+            v-if="!isCategoryEditModeActive && activeGroupNode && activeGroupNode.hasChildren"
+            class="flex flex-wrap justify-center gap-1 sm:gap-1.5 px-2 py-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10 backdrop-blur-md"
+          >
             <button
-              v-if="isCategoryEditModeActive"
-              @click="createNewCategory"
-              class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap border-dashed border-green-500/50 text-green-400 hover:bg-green-500/20 hover:border-green-500"
+              @click="activeCategory = `__group__:${activeGroupNode.group}`"
+              class="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs transition-all"
+              :class="activeCategory === `__group__:${activeGroupNode.group}`
+                ? 'bg-primary/90 text-white font-medium shadow-sm'
+                : 'text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
             >
-              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+              全部 ({{ activeGroupNode.group }})
+            </button>
+            <button
+              v-for="subCat in activeGroupNode.categories"
+              :key="subCat.category"
+              @click="handleCategoryClick(subCat)"
+              @dragover.prevent="onCategoryDropTargetOver($event, subCat.category)"
+              @dragleave="dragOverCategoryTarget = ''"
+              @drop="onCardDropToCategory($event, subCat.category)"
+              class="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs transition-all inline-flex items-center gap-1"
+              :class="[
+                activeCategory === subCat.category
+                  ? 'bg-primary/90 text-white font-medium shadow-sm'
+                  : 'text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10',
+                dragOverCategoryTarget === subCat.category ? 'ring-2 ring-cyan-400' : ''
+              ]"
+            >
+              <svg v-if="subCat.isPublic === false" class="w-2.5 h-2.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
-              <span>新建</span>
+              <span>{{ subCat.subLabel }}</span>
             </button>
           </div>
         </nav>
       </header>
 
-      <!-- 2. 搜索框 -->
-      <SearchPanel
-        v-model="searchQuery"
-        :current-engine="currentEngine"
-        :search-engines="searchEngines"
-        :show-engine-list="showEngineList"
-        @search="handleSearch"
-        @open-engine-list="showEngineList = true"
-        @close-engine-list="showEngineList = false"
-        @select-engine="switchEngine"
-      />
-
-      <!-- 3. 内容网格 -->
-      <div v-if="draggablesList.length > 0" class="w-full max-w-[64rem] grid grid-cols-4 md:grid-cols-7 xl:grid-cols-9 gap-1.5 px-1 sm:px-2 pb-8 mx-auto">
-        <draggable
-          v-model="draggablesList"
-          item-key="id"
-          :disabled="!enableDrag || !isDragModeActive"
-          @end="(evt) => onDragEnd(evt, activeCategory)"
-          class="contents"
-          :animation="300"
-          ghost-class="ghost-card"
-          drag-class="dragging-card"
-          chosen-class="chosen-card"
+      <!-- 主体工作区：侧边栏模式时左右分栏，顶部模式时居中 -->
+      <div
+        class="w-full flex-1"
+        :class="themeSettings.layout === 'sidebar' ? 'max-w-7xl mx-auto flex gap-4 sm:gap-6 items-start' : 'flex flex-col items-center'"
+      >
+        <!-- 左侧边栏（桌面端常驻 + 移动端抽屉） -->
+        <aside
+          v-if="themeSettings.layout === 'sidebar'"
+          class="hidden md:flex flex-col w-56 flex-shrink-0 rounded-2xl bg-white/50 dark:bg-gray-900/55 border border-black/10 dark:border-white/10 backdrop-blur-xl p-3 space-y-1.5 sticky top-4 max-h-[82vh] overflow-y-auto custom-scrollbar"
         >
-          <template #item="{ element: item }">
-            <NavCard
-              :key="item.id || item.url"
-              :item="item"
-              :on-click="recordClick"
-              :is-favorite="isFavorite(item)"
-              :last-visit="lastVisitTime(item.url)"
-              @toggle-favorite="toggleFavorite"
-              @record-visit="recordVisit"
-              @contextmenu="handleCardContextMenu"
-            />
-          </template>
-        </draggable>
+          <div class="px-2 py-1.5 text-xs font-bold text-gray-800 dark:text-white truncate border-b border-black/5 dark:border-white/10 mb-1">
+            {{ themeSettings.siteTitle || '我的私人导航' }}
+          </div>
+          <button
+            @click="selectTopCategory('frequent')"
+            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 transition-all"
+            :class="activeCategory === 'frequent' ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
+          >
+            <span>常用</span>
+          </button>
+          <button
+            @click="selectTopCategory('favorites')"
+            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 transition-all"
+            :class="activeCategory === 'favorites' ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
+          >
+            <span>我的收藏</span>
+          </button>
 
-        <!-- 右键菜单 -->
-        <ContextMenu
-          :visible="contextMenuVisible"
-          :x="contextMenuX"
-          :y="contextMenuY"
-          :items="contextMenuItems"
-          @close="closeContextMenu"
-        />
+          <div class="pt-1 border-t border-black/5 dark:border-white/10 space-y-1">
+            <div v-for="groupNode in categoryTree" :key="groupNode.group" class="space-y-0.5">
+              <!-- 无子分类的平级项 -->
+              <div
+                v-if="!groupNode.hasChildren"
+                @click="handleCategoryClick(groupNode.categories[0])"
+                @dragover.prevent="onCategoryDropTargetOver($event, groupNode.categories[0].category)"
+                @dragleave="dragOverCategoryTarget = ''"
+                @drop="onCardDropToCategory($event, groupNode.categories[0].category)"
+                class="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between gap-1 cursor-pointer transition-all"
+                :class="[
+                  activeCategory === groupNode.categories[0].category ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10',
+                  dragOverCategoryTarget === groupNode.categories[0].category ? 'ring-2 ring-cyan-400' : ''
+                ]"
+              >
+                <span class="truncate">{{ groupNode.group }}</span>
+                <span v-if="isCategoryEditModeActive" class="flex items-center gap-1 flex-shrink-0">
+                  <button @click.stop="editCategory(groupNode.categories[0].category)" class="hover:text-cyan-300" title="重命名">✎</button>
+                  <button @click.stop="deleteCategory(groupNode.categories[0].category)" class="hover:text-red-400" title="删除">✕</button>
+                </span>
+              </div>
+
+              <!-- 含二级子分类的可折叠分组 -->
+              <template v-else>
+                <button
+                  @click="toggleSidebarGroup(groupNode)"
+                  class="w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-1 transition-all"
+                  :class="isGroupActive(groupNode) ? 'bg-primary/20 text-primary dark:text-white' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
+                >
+                  <span class="truncate">{{ groupNode.group }}</span>
+                  <svg
+                    class="w-3.5 h-3.5 transition-transform flex-shrink-0"
+                    :class="expandedGroups.has(groupNode.group) ? 'rotate-180' : ''"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+                <div v-if="expandedGroups.has(groupNode.group)" class="pl-3 space-y-0.5">
+                  <div
+                    v-for="subCat in groupNode.categories"
+                    :key="subCat.category"
+                    @click="handleCategoryClick(subCat)"
+                    @dragover.prevent="onCategoryDropTargetOver($event, subCat.category)"
+                    @dragleave="dragOverCategoryTarget = ''"
+                    @drop="onCardDropToCategory($event, subCat.category)"
+                    class="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-1 cursor-pointer transition-all"
+                    :class="[
+                      activeCategory === subCat.category ? 'bg-primary text-white shadow-sm' : 'text-gray-600 dark:text-gray-400 hover:bg-black/5 dark:hover:bg-white/10',
+                      dragOverCategoryTarget === subCat.category ? 'ring-2 ring-cyan-400' : ''
+                    ]"
+                  >
+                    <span class="truncate">{{ subCat.subLabel }}</span>
+                    <span v-if="isCategoryEditModeActive" class="flex items-center gap-1 flex-shrink-0">
+                      <button @click.stop="editCategory(subCat.category)" class="hover:text-cyan-300" title="重命名">✎</button>
+                      <button @click.stop="deleteCategory(subCat.category)" class="hover:text-red-400" title="删除">✕</button>
+                    </span>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <button
+            v-if="isCategoryEditModeActive"
+            @click="createNewCategory"
+            class="w-full mt-2 py-1.5 rounded-xl border border-dashed border-green-500/50 text-green-400 text-xs hover:bg-green-500/15 transition-colors"
+          >
+            + 新建分类
+          </button>
+        </aside>
+
+        <!-- 移动端侧边栏抽屉 -->
+        <div
+          v-if="themeSettings.layout === 'sidebar' && showMobileSidebar"
+          class="fixed inset-0 z-50 md:hidden flex"
+          @click.self="showMobileSidebar = false"
+        >
+          <div class="fixed inset-0 bg-black/60 backdrop-blur-sm pointer-events-none"></div>
+          <div class="relative z-10 w-64 max-w-[80vw] h-full bg-white dark:bg-gray-900 border-r border-white/10 p-4 overflow-y-auto space-y-1.5">
+            <div class="flex items-center justify-between pb-2 mb-2 border-b border-black/10 dark:border-white/10">
+              <span class="font-bold text-sm text-gray-900 dark:text-white truncate">{{ themeSettings.siteTitle || '我的私人导航' }}</span>
+              <button @click="showMobileSidebar = false" class="p-1 text-gray-400 hover:text-white">✕</button>
+            </div>
+            <button @click="selectTopCategory('frequent'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left" :class="activeCategory === 'frequent' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">常用</button>
+            <button @click="selectTopCategory('favorites'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left" :class="activeCategory === 'favorites' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">我的收藏</button>
+            <div v-for="groupNode in categoryTree" :key="groupNode.group" class="space-y-0.5 pt-1">
+              <div v-if="!groupNode.hasChildren" @click="handleCategoryClick(groupNode.categories[0]); showMobileSidebar = false" class="px-3 py-2 rounded-xl text-xs cursor-pointer" :class="activeCategory === groupNode.categories[0].category ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">
+                {{ groupNode.group }}
+              </div>
+              <template v-else>
+                <div class="px-3 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400">{{ groupNode.group }}</div>
+                <div v-for="subCat in groupNode.categories" :key="subCat.category" @click="handleCategoryClick(subCat); showMobileSidebar = false" class="pl-5 pr-3 py-1.5 rounded-lg text-xs cursor-pointer" :class="activeCategory === subCat.category ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300'">
+                  {{ subCat.subLabel }}
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- 主内容区（搜索框 + 卡片网格） -->
+        <div class="flex-1 w-full min-w-0 flex flex-col items-center">
+          <!-- 2. 搜索框 -->
+          <SearchPanel
+            v-model="searchQuery"
+            :current-engine="currentEngine"
+            :search-engines="allSearchEngines"
+            :show-engine-list="showEngineList"
+            @search="handleSearch"
+            @open-engine-list="showEngineList = true"
+            @close-engine-list="showEngineList = false"
+            @select-engine="switchEngine"
+            @manage-engines="openThemeModal('engines')"
+          />
+
+          <!-- 3. 内容网格 -->
+          <div v-if="draggablesList.length > 0" class="w-full max-w-[64rem] grid px-1 sm:px-2 pb-12 mx-auto" :class="gridDensityClass">
+            <draggable
+              v-model="draggablesList"
+              item-key="id"
+              :disabled="!enableDrag || !isDragModeActive"
+              @end="(evt) => onDragEnd(evt, activeCategory)"
+              class="contents"
+              :animation="300"
+              ghost-class="ghost-card"
+              drag-class="dragging-card"
+              chosen-class="chosen-card"
+            >
+              <template #item="{ element: item }">
+                <NavCard
+                  :key="item.id || item.url"
+                  :item="item"
+                  :on-click="recordClick"
+                  :is-favorite="isFavorite(item)"
+                  :is-pinned="isPinned(item)"
+                  :batch-mode="isBatchMode"
+                  :selected="selectedCardIds.has(item.id)"
+                  :card-density="themeSettings.cardDensity"
+                  :category-badge="(activeCategory === 'nav-search' || activeCategory.startsWith('__group__:')) ? (item._categoryPath || '') : ''"
+                  :show-quick-move="isDragModeActive && !isBatchMode"
+                  :last-visit="lastVisitTime(item.url)"
+                  @dragstart="onCardNativeDragStart(item)"
+                  @dragend="onCardNativeDragEnd"
+                  @toggle-favorite="toggleFavorite"
+                  @toggle-select="toggleCardSelection"
+                  @quick-move="openSingleMoveModal"
+                  @record-visit="recordVisit"
+                  @contextmenu="handleCardContextMenu"
+                />
+              </template>
+            </draggable>
+
+            <!-- 右键菜单 -->
+            <ContextMenu
+              :visible="contextMenuVisible"
+              :x="contextMenuX"
+              :y="contextMenuY"
+              :items="contextMenuItems"
+              @close="closeContextMenu"
+            />
+          </div>
+
+          <!-- 空状态展示 (当前分类下无网站且不在搜索时显示) -->
+          <div v-else-if="!debouncedQuery.trim()" class="w-full max-w-md mx-auto py-16 px-4 text-center">
+            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10 flex items-center justify-center backdrop-blur-md shadow-sm">
+              <svg v-if="activeCategory === '私密'" class="w-8 h-8 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+              <svg v-else-if="activeCategory === 'favorites'" class="w-8 h-8 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+              </svg>
+              <svg v-else class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+              </svg>
+            </div>
+            <p class="text-sm font-medium text-gray-600 dark:text-gray-300 mb-2">
+              {{ activeCategory === '私密' ? '您的私密空间暂无网站' : (activeCategory === 'favorites' ? '暂无收藏的网站' : '该分类下暂无网站') }}
+            </p>
+            <p class="text-xs text-gray-400 dark:text-gray-500 mb-4">
+              {{ activeCategory === '私密' ? '私密网站仅您登录后可见，新账号专属独立空间' : (activeCategory === 'favorites' ? '在任意卡片右键菜单中点击“收藏”即可添加到这里' : '您可以点击下方按钮添加属于您的网站') }}
+            </p>
+            <button
+              v-if="activeCategory !== 'favorites'"
+              @click="openAddWebsiteModal"
+              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-primary hover:bg-primary-hover text-white transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+              </svg>
+              添加网站卡片
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- 空状态展示 (当前分类下无网站且不在搜索时显示) -->
-      <div v-else-if="!debouncedQuery.trim()" class="w-full max-w-md mx-auto py-16 px-4 text-center">
-        <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10 flex items-center justify-center backdrop-blur-md shadow-sm">
-          <svg v-if="activeCategory === '私密'" class="w-8 h-8 text-orange-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-          </svg>
-          <svg v-else-if="activeCategory === 'favorites'" class="w-8 h-8 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-          </svg>
-          <svg v-else class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-          </svg>
-        </div>
-        <p class="text-sm font-medium text-gray-600 dark:text-gray-300 mb-2">
-          {{ activeCategory === '私密' ? '您的私密空间暂无网站' : (activeCategory === 'favorites' ? '暂无收藏的网站' : '该分类下暂无网站') }}
-        </p>
-        <p class="text-xs text-gray-400 dark:text-gray-500 mb-4">
-          {{ activeCategory === '私密' ? '私密网站仅您登录后可见，新账号专属独立空间' : (activeCategory === 'favorites' ? '在任意卡片右键菜单中点击“收藏”即可添加到这里' : '您可以点击下方按钮添加属于您的网站') }}
-        </p>
+      <!-- 批量管理悬浮操作栏 -->
+      <div
+        v-if="isBatchMode"
+        class="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[95vw] px-3 sm:px-4 py-2.5 rounded-2xl bg-gray-900/95 border border-white/15 backdrop-blur-xl shadow-2xl flex flex-wrap items-center justify-center gap-2 text-xs text-white"
+      >
+        <span class="px-2 py-1 rounded-lg bg-primary/20 text-primary font-medium">已选 {{ selectedCardIds.size }} 项</span>
+        <button @click="selectAllCurrentCards" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors">全选当前页</button>
+        <button @click="selectedCardIds = new Set()" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors">取消全选</button>
         <button
-          v-if="activeCategory !== 'favorites'"
-          @click="openAddWebsiteModal"
-          class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium bg-primary hover:bg-primary-hover text-white transition-all shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+          :disabled="selectedCardIds.size === 0"
+          @click="openBatchMoveModal"
+          class="px-2.5 py-1.5 rounded-lg bg-blue-500/80 hover:bg-blue-500 disabled:opacity-40 transition-colors"
         >
-          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-          </svg>
-          添加网站卡片
+          移动分类
         </button>
+        <button
+          v-if="isAdminBaseMode"
+          :disabled="selectedCardIds.size === 0"
+          @click="executeBatchVisibility(false)"
+          class="px-2.5 py-1.5 rounded-lg bg-amber-500/80 hover:bg-amber-500 disabled:opacity-40 transition-colors"
+        >
+          设为私密
+        </button>
+        <button
+          v-if="isAdminBaseMode"
+          :disabled="selectedCardIds.size === 0"
+          @click="executeBatchVisibility(true)"
+          class="px-2.5 py-1.5 rounded-lg bg-emerald-500/80 hover:bg-emerald-500 disabled:opacity-40 transition-colors"
+        >
+          设为公开
+        </button>
+        <button
+          :disabled="selectedCardIds.size === 0"
+          @click="executeBatchDelete"
+          class="px-2.5 py-1.5 rounded-lg bg-red-500/80 hover:bg-red-500 disabled:opacity-40 transition-colors"
+        >
+          批量删除
+        </button>
+        <button @click="toggleBatchMode" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 transition-colors">退出</button>
       </div>
 
       <!-- 拖拽控制按钮（仅在启用拖拽时显示） -->
-      <div v-if="enableDrag && draggablesList.length > 0" class="fixed bottom-20 right-4 z-30">
+      <div v-if="enableDrag && draggablesList.length > 0 && !isBatchMode" class="fixed bottom-20 right-4 z-30">
         <button
           @click="toggleDragMode"
           class="p-3 rounded-full transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center shadow-lg hover:shadow-xl"
           :class="isDragModeActive
             ? 'bg-gradient-to-r from-primary to-primary-to border-primary/50 text-white hover:scale-110 shadow-primary/30'
             : 'bg-white/10 border-white/20 text-gray-300 hover:text-white hover:bg-white/20 hover:scale-110'"
-          :title="isDragModeActive ? '点击完成拖拽' : '点击开始拖拽'"
+          :title="isDragModeActive ? '点击完成拖拽并保存排序' : '点击开始拖拽排序或跨分类移动'"
         >
           <svg v-if="!isDragModeActive" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l4-4" />
@@ -264,8 +517,8 @@
         
         <span class="opacity-30">|</span>
         
-        <!-- 版权文字 (改成了你的私人导航) -->
-        <span>Copyright © 2025 <span class="text-gray-300">我的私人导航</span></span>
+        <!-- 版权文字 -->
+        <span>Copyright © 2026 <span class="text-gray-300">{{ themeSettings.siteTitle || '我的私人导航' }}</span></span>
       </div>
     </footer>
 
@@ -588,8 +841,13 @@
         </div>
       </div>
     </div>
-    <!-- 8. 主题设置弹窗 -->
-    <ThemeModal :show="showThemeModal" @close="showThemeModal = false" />
+    <!-- 8. 外观与布局设置中心弹窗 -->
+    <ThemeModal
+      :show="showThemeModal"
+      :initial-tab="themeModalInitialTab"
+      @close="showThemeModal = false"
+      @saved="scheduleSync"
+    />
 
     <!-- 9. 编辑网站弹窗 -->
     <div v-if="showEditModal" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto" @click.self="showEditModal = false">
@@ -871,7 +1129,7 @@
       :categories="uniqueCategories"
       :is-admin-mode="isAdminBaseMode"
       :is-logged-in="isLoggedIn"
-      :initialCategory="activeCategory === 'frequent' || activeCategory === 'favorites' ? (navItems.length > 0 ? navItems[0].category : '') : activeCategory"
+      :initialCategory="resolvedAddCategory"
       @close="showAddWebsiteModal = false"
       @submit="submitAddWebsite"
     />
@@ -888,6 +1146,41 @@
       @private-password-changed="handlePrivatePasswordChanged"
       @user-password-changed="handleUserPasswordChanged"
       @open-sync="showSyncModal = true"
+    />
+    <!-- 11. 移动到分类弹窗（移动端 & 批量移动共用） -->
+    <div v-if="showMoveModal" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4" @click.self="showMoveModal = false">
+      <div class="fixed inset-0 bg-black/70 backdrop-blur-md pointer-events-none"></div>
+      <div class="relative z-10 bg-white/95 dark:bg-gray-800/95 border border-gray-200 dark:border-white/10 rounded-2xl shadow-2xl p-5 w-full max-w-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="text-base font-bold text-gray-900 dark:text-white">
+            {{ moveTargetItem ? `移动「${moveTargetItem.name}」到分类` : `批量移动 ${selectedCardIds.size} 个网站` }}
+          </h3>
+          <button @click="showMoveModal = false" class="p-1 text-gray-400 hover:text-gray-700 dark:hover:text-white">✕</button>
+        </div>
+        <div class="max-h-64 overflow-y-auto space-y-1.5 custom-scrollbar">
+          <button
+            v-for="cat in uniqueCategories"
+            :key="cat"
+            @click="confirmMoveTarget(cat)"
+            class="w-full px-3 py-2 rounded-xl text-left text-sm bg-gray-50 dark:bg-gray-900/50 hover:bg-primary hover:text-white text-gray-800 dark:text-gray-200 transition-colors flex items-center justify-between"
+          >
+            <span class="truncate">{{ cat }}</span>
+            <span class="text-xs opacity-60">→</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 12. 数据备份与恢复弹窗 -->
+    <BackupRestoreModal
+      :show="showBackupModal"
+      :nav-items="navItems"
+      :get-auth-headers="getWriteAuthHeaders"
+      :preferences="exportPreferences()"
+      @close="showBackupModal = false"
+      @refresh="refreshNavData"
+      @open-html-import="showBackupModal = false; showBookmarkImport = true"
+      @apply-preferences="applyPreferences($event); scheduleSync()"
     />
   </div>
 </template>
@@ -907,10 +1200,12 @@ import SearchPanel from './components/SearchPanel.vue'
 import PasswordModal from './components/modals/PasswordModal.vue'
 import AddWebsiteModal from './components/modals/AddWebsiteModal.vue'
 import PasswordManagementModal from './components/modals/PasswordManagementModal.vue'
+import BackupRestoreModal from './components/modals/BackupRestoreModal.vue'
 import { isTextIcon, parseTextIcon, buildTextIconString, formatTextIconLines } from './utils/icon'
+import { buildCategoryTree, isSafeHttpUrl } from './utils/categories'
 
-// 初始化主题系统
-const { settings: themeSettings } = useTheme()
+// 初始化主题与布局设置系统
+const { settings: themeSettings, exportPreferences, applyPreferences } = useTheme()
 
 // === 状态定义 ===
 const navItems = ref([])  // 改为响应式数组
@@ -936,12 +1231,65 @@ const showFriendModal = ref(false) // 控制友链弹窗
 const friendLinksList = ref([]) // 友情链接列表（响应式）
 const showPasswordModal = ref(false) // 控制密码弹窗
 const showSyncModal = ref(false) // 控制同步弹窗
-const showThemeModal = ref(false) // 控制主题弹窗
+const showThemeModal = ref(false) // 控制外观与布局设置中心弹窗
+const themeModalInitialTab = ref('appearance')
+const showBackupModal = ref(false) // 控制数据备份与恢复弹窗
+const showMobileSidebar = ref(false) // 移动端侧边栏抽屉
 const showEditModal = ref(false) // 控制编辑弹窗
 const showBookmarkImport = ref(false) // 控制书签导入弹窗
 const showAddWebsiteModal = ref(false) // 控制添加网站弹窗
 const showPasswordManagementModal = ref(false) // 控制密码管理弹窗
 const passwordManagementInitialTab = ref('account') // 密码管理当前激活标签
+
+// 批量管理与快捷移动状态
+const isBatchMode = ref(false)
+const selectedCardIds = ref(new Set())
+const showMoveModal = ref(false)
+const moveTargetItem = ref(null)
+
+// 跨分类拖拽与侧边栏折叠状态
+const draggingCardItem = ref(null)
+const dragOverCategoryTarget = ref('')
+const expandedGroups = ref(new Set())
+
+// 置顶到常用的 URL 列表
+const pinnedUrls = ref([])
+
+const openThemeModal = (tab = 'appearance') => {
+  themeModalInitialTab.value = tab
+  showThemeModal.value = true
+}
+
+const allSearchEngines = computed(() => {
+  const custom = (themeSettings.value.customEngines || []).map(e => ({
+    ...e,
+    icon: e.icon || '/favicon.svg'
+  }))
+  return [...searchEngines, ...custom]
+})
+
+const resolvedAddCategory = computed(() => {
+  const cur = activeCategory.value
+  if (cur === 'frequent' || cur === 'favorites' || cur === 'nav-search') {
+    return navItems.value.length > 0 ? navItems.value[0].category : ''
+  }
+  if (cur.startsWith('__group__:')) {
+    const groupName = cur.slice('__group__:'.length)
+    const node = categoryTree.value.find(g => g.group === groupName)
+    return node?.categories?.[0]?.category || ''
+  }
+  return cur
+})
+
+const gridDensityClass = computed(() => {
+  if (themeSettings.value.cardDensity === 'compact') {
+    return 'grid-cols-4 md:grid-cols-8 xl:grid-cols-10 gap-1'
+  }
+  if (themeSettings.value.cardDensity === 'comfortable') {
+    return 'grid-cols-3 md:grid-cols-5 xl:grid-cols-7 gap-2.5'
+  }
+  return 'grid-cols-4 md:grid-cols-7 xl:grid-cols-9 gap-1.5'
+})
 
 const openPasswordModalWithTab = (tab = null) => {
   const targetTab = tab || (isLoggedIn.value ? 'account' : 'admin')
@@ -1445,12 +1793,18 @@ const deleteCategory = async (categoryName) => {
   }
 }
 
-// 新建分类
+// 新建分类（支持 "一级分组/二级子分类" 与管理员设为私密分类）
 const createNewCategory = async () => {
-  const name = prompt('请输入新分类的名称：')
+  const name = prompt('请输入新分类的名称（支持用“分组/子分类”创建两级分类，例如：开发/工具）：')
 
   if (!name || !name.trim()) {
     return
+  }
+
+  let isPublic = true
+  if (isAdminBaseMode.value && name.trim() !== '私密' && name.trim() !== '我的服务') {
+    const makePrivate = confirm('是否将该分类设为「仅登录可见」（私密分类）？\n\n点击“确定”设为私密分类；点击“取消”设为全站公开分类。')
+    isPublic = !makePrivate
   }
 
   const authHeaders = await getWriteAuthHeaders()
@@ -1464,7 +1818,7 @@ const createNewCategory = async () => {
         'Content-Type': 'application/json',
         ...authHeaders
       },
-      body: JSON.stringify({ name: name.trim() })
+      body: JSON.stringify({ name: name.trim(), isPublic })
     })
 
     const result = await response.json()
@@ -1652,16 +2006,216 @@ const onCategoryDrop = (event, targetIndex) => {
   console.log(`✓ 已将「${draggedItem}」从位置 ${fromIndex} 移动到位置 ${targetIndex}`)
 }
 
+// 两级分类树结构
+const categoryTree = computed(() => buildCategoryTree(sortedNavItems.value))
+
+const activeGroupNode = computed(() => {
+  if (activeCategory.value.startsWith('__group__:')) {
+    const groupName = activeCategory.value.slice('__group__:'.length)
+    return categoryTree.value.find(g => g.group === groupName) || null
+  }
+  return categoryTree.value.find(g => g.categories.some(c => c.category === activeCategory.value)) || null
+})
+
+const selectTopCategory = (cat) => {
+  activeCategory.value = cat
+}
+
+const isGroupActive = (groupNode) => {
+  if (activeCategory.value === `__group__:${groupNode.group}`) return true
+  return groupNode.categories.some(c => c.category === activeCategory.value)
+}
+
+const handleGroupClick = (groupNode) => {
+  if (!groupNode.hasChildren) {
+    handleCategoryClick(groupNode.categories[0])
+  } else {
+    activeCategory.value = `__group__:${groupNode.group}`
+  }
+}
+
+const toggleSidebarGroup = (groupNode) => {
+  const next = new Set(expandedGroups.value)
+  if (next.has(groupNode.group)) {
+    next.delete(groupNode.group)
+  } else {
+    next.add(groupNode.group)
+  }
+  expandedGroups.value = next
+  activeCategory.value = `__group__:${groupNode.group}`
+}
+
+// 跨分类拖拽卡片辅助
+const onCardNativeDragStart = (item) => {
+  if (!isDragModeActive.value) return
+  draggingCardItem.value = item
+}
+
+const onCardNativeDragEnd = () => {
+  draggingCardItem.value = null
+  dragOverCategoryTarget.value = ''
+}
+
+const onCategoryDropTargetOver = (event, targetCategory) => {
+  if (!draggingCardItem.value) return
+  event.dataTransfer.dropEffect = 'move'
+  dragOverCategoryTarget.value = targetCategory
+}
+
+const onCardDropToCategory = async (event, targetCategory) => {
+  event.preventDefault()
+  dragOverCategoryTarget.value = ''
+  const card = draggingCardItem.value
+  draggingCardItem.value = null
+  if (!card || !targetCategory) return
+  const currentCat = navItems.value.find(c => c.items.some(i => i.id === card.id))?.category
+  if (currentCat === targetCategory) return
+  await moveWebsiteToCategory(card, targetCategory)
+}
+
+// 静默获取写鉴权头（用于退出拖拽时自动同步排序，不弹出未预期密码框）
+const getSilentWriteAuthHeaders = () => {
+  if (isAdminBaseMode.value && cachedAdminPassword.value && Date.now() < adminPasswordExpiry.value) {
+    return { Authorization: `Bearer ${cachedAdminPassword.value}` }
+  }
+  if (isLoggedIn.value) {
+    return userToken.value ? { Authorization: `Bearer ${userToken.value}` } : {}
+  }
+  if (cachedAdminPassword.value && Date.now() < adminPasswordExpiry.value) {
+    return { Authorization: `Bearer ${cachedAdminPassword.value}` }
+  }
+  return null
+}
+
+const persistReorderToServer = async () => {
+  if (!enableDrag.value) return
+  const authHeaders = getSilentWriteAuthHeaders()
+  if (!authHeaders) return
+  const orderedIds = draggablesList.value.map(i => i.id).filter(id => Number.isInteger(Number(id)) && Number(id) > 0)
+  if (orderedIds.length === 0) return
+  try {
+    await fetch('/api/websites/reorder', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders
+      },
+      body: JSON.stringify({ orderedIds })
+    })
+  } catch (e) {
+    console.warn('保存排序到服务端失败:', e)
+  }
+}
+
 // 切换拖拽模式
-const toggleDragMode = () => {
+const toggleDragMode = async () => {
   isDragModeActive.value = !isDragModeActive.value
   if (!isDragModeActive.value) {
+    await persistReorderToServer()
     // 完成拖拽，立即同步到云端（跳过 debounce）
     syncToCloud()
     // 显示保存提示
-    syncStatus.value = { type: 'success', message: '✅ 拖拽排序已保存到云端' }
+    syncStatus.value = { type: 'success', message: '✅ 拖拽排序已保存' }
     setTimeout(() => syncStatus.value = null, 3000)
   }
+}
+
+// === 批量管理逻辑 ===
+const toggleBatchMode = () => {
+  isBatchMode.value = !isBatchMode.value
+  selectedCardIds.value = new Set()
+  if (isBatchMode.value && isDragModeActive.value) {
+    isDragModeActive.value = false
+  }
+}
+
+const toggleCardSelection = (item) => {
+  if (!item || !item.id) return
+  const next = new Set(selectedCardIds.value)
+  if (next.has(item.id)) {
+    next.delete(item.id)
+  } else {
+    next.add(item.id)
+  }
+  selectedCardIds.value = next
+}
+
+const selectAllCurrentCards = () => {
+  const next = new Set(selectedCardIds.value)
+  for (const item of draggablesList.value) {
+    if (item && item.id) next.add(item.id)
+  }
+  selectedCardIds.value = next
+}
+
+const openSingleMoveModal = (item) => {
+  moveTargetItem.value = item
+  showMoveModal.value = true
+}
+
+const openBatchMoveModal = () => {
+  if (selectedCardIds.value.size === 0) return
+  moveTargetItem.value = null
+  showMoveModal.value = true
+}
+
+const confirmMoveTarget = async (targetCategory) => {
+  showMoveModal.value = false
+  if (moveTargetItem.value) {
+    const item = moveTargetItem.value
+    moveTargetItem.value = null
+    await moveWebsiteToCategory(item, targetCategory)
+    return
+  }
+  await executeBatchAction('move', { targetCategory })
+}
+
+const executeBatchAction = async (action, extra = {}) => {
+  const ids = [...selectedCardIds.value]
+  if (ids.length === 0) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
+
+  try {
+    const response = await fetch('/api/websites/batch-action', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders
+      },
+      body: JSON.stringify({ action, ids, ...extra })
+    })
+    const result = await response.json()
+    if (response.ok && result.success) {
+      syncStatus.value = { type: 'success', message: `✅ ${result.message || '批量操作成功'}` }
+      setTimeout(() => syncStatus.value = null, 2500)
+      selectedCardIds.value = new Set()
+      await refreshNavData()
+    } else {
+      if (response.status === 401) clearAdminPasswordCache()
+      alert('批量操作失败：' + (result.error || result.message))
+    }
+  } catch (e) {
+    alert('批量操作失败：' + e.message)
+  }
+}
+
+const executeBatchVisibility = async (isPublic) => {
+  await executeBatchAction('set_visibility', { isPublic })
+}
+
+const executeBatchDelete = async () => {
+  const count = selectedCardIds.value.size
+  if (count === 0) return
+  const confirmed = confirm(
+    isAdminBaseMode.value
+      ? `【站长底座模式】确定要从全局底座彻底删除选中的 ${count} 个网站吗？`
+      : `确定要删除或从个人主页移除选中的 ${count} 个网站吗？`
+  )
+  if (!confirmed) return
+  await executeBatchAction('delete')
 }
 
 // 生成设备 ID
@@ -1946,6 +2500,16 @@ onMounted(async () => {
         categoryOrder.value = []
       }
     }
+
+    // 加载置顶常用网址
+    const savedPinned = localStorage.getItem('navPinnedUrls')
+    if (savedPinned) {
+      try {
+        pinnedUrls.value = JSON.parse(savedPinned)
+      } catch {
+        pinnedUrls.value = []
+      }
+    }
   }
 })
 
@@ -1971,6 +2535,26 @@ const lastVisitTime = (url) => {
 // 判断是否收藏
 const isFavorite = (item) => {
   return favorites.value.has(item.url || item.id)
+}
+
+// 判断是否置顶到常用
+const isPinned = (item) => {
+  return pinnedUrls.value.includes(item?.url)
+}
+
+// 切换置顶状态
+const togglePin = (item) => {
+  if (!item?.url) return
+  const next = [...pinnedUrls.value]
+  const idx = next.indexOf(item.url)
+  if (idx >= 0) {
+    next.splice(idx, 1)
+  } else {
+    next.unshift(item.url)
+  }
+  pinnedUrls.value = next
+  localStorage.setItem('navPinnedUrls', JSON.stringify(next))
+  scheduleSync()
 }
 
 // 切换收藏状态
@@ -2219,12 +2803,23 @@ const contextMenuItems = computed(() => {
 
   const hasBlacklist = customOrder.value._frequentBlacklist && customOrder.value._frequentBlacklist.length > 0
 
+  const pinMenuItem = {
+    label: isPinned(contextMenuItem.value) ? '取消置顶' : '置顶到常用',
+    action: () => togglePin(contextMenuItem.value)
+  }
+
+  const quickMoveItem = {
+    label: '选择分类移动...',
+    action: () => openSingleMoveModal(contextMenuItem.value)
+  }
+
   if (activeCategory.value === 'frequent') {
     const menu = [
       {
         label: '编辑',
         action: () => openEditModal(contextMenuItem.value)
       },
+      pinMenuItem,
       {
         label: '从常用中移除',
         action: () => removeFromFrequent(contextMenuItem.value)
@@ -2233,6 +2828,7 @@ const contextMenuItems = computed(() => {
         label: '移动到...',
         submenu: moveSubmenu
       },
+      quickMoveItem,
       {
         label: '从数据库彻底删除',
         action: () => deleteWebsite(contextMenuItem.value)
@@ -2252,10 +2848,12 @@ const contextMenuItems = computed(() => {
       label: '编辑',
       action: () => openEditModal(contextMenuItem.value)
     },
+    pinMenuItem,
     {
       label: '移动到...',
       submenu: moveSubmenu
     },
+    quickMoveItem,
     {
       label: '删除',
       action: () => deleteWebsite(contextMenuItem.value)
@@ -2309,7 +2907,7 @@ const openEditModal = (item) => {
     lanUrl: item.lanUrl || '',
     darkIcon: item.darkIcon || false,
     isPublic: item.isPublic !== false,
-    category: activeCategory.value === 'nav-search' || activeCategory.value === 'frequent' || activeCategory.value === 'favorites'
+    category: (activeCategory.value === 'nav-search' || activeCategory.value === 'frequent' || activeCategory.value === 'favorites' || activeCategory.value.startsWith('__group__:'))
       ? navItems.value.find(cat => cat.items.some(i => i.id === item.id))?.category || ''
       : activeCategory.value
   }
@@ -2382,11 +2980,7 @@ const saveEdit = async () => {
 
 // 打开添加网站弹窗
 const openAddWebsiteModal = () => {
-  // 默认分类设置为当前选中的分类，除非是特殊分类
-  let defaultCategory = activeCategory.value
-  if (defaultCategory === 'frequent' || defaultCategory === 'favorites') {
-    defaultCategory = navItems.value.length > 0 ? navItems.value[0].category : ''
-  }
+  const defaultCategory = resolvedAddCategory.value
   
   addWebsiteForm.value = {
     name: '',
@@ -2663,6 +3257,8 @@ const syncToCloud = async () => {
         categoryOrder: latestCategoryOrder,  // 使用从 localStorage 读取的最新值
         visits: visitHistory.value,
         clicks: clickCounts.value,
+        pinned: pinnedUrls.value,
+        preferences: exportPreferences(),
         timestamp: Date.now()
       })
     })
@@ -2713,6 +3309,13 @@ const syncFromCloud = async () => {
       categoryOrder.value = data.categoryOrder || []
       visitHistory.value = data.visits || {}
       clickCounts.value = data.clicks || {}
+      if (Array.isArray(data.pinned)) {
+        pinnedUrls.value = data.pinned
+        localStorage.setItem('navPinnedUrls', JSON.stringify(data.pinned))
+      }
+      if (data.preferences) {
+        applyPreferences(data.preferences)
+      }
 
       console.log('✓ 已应用 categoryOrder 到响应式变量:', categoryOrder.value)
       console.log('✓ categoryOrder 类型:', typeof categoryOrder.value, '是否为数组:', Array.isArray(categoryOrder.value))
@@ -2822,7 +3425,13 @@ const handleSearch = () => {
   if (isNavSearchMode.value) return
 
   if (!searchQuery.value) return
-  window.open(currentEngine.value.url + encodeURIComponent(searchQuery.value), '_blank')
+  const encoded = encodeURIComponent(searchQuery.value)
+  const template = currentEngine.value.url || ''
+  const targetUrl = template.includes('{query}')
+    ? template.replace(/\{query\}/g, encoded)
+    : template + encoded
+  if (!isSafeHttpUrl(targetUrl)) return
+  window.open(targetUrl, '_blank', 'noopener,noreferrer')
 }
 
 const getIconSrc = (item) => {
@@ -2855,23 +3464,35 @@ const handleImageError = (e) => {
 // 筛选逻辑
 const filteredItems = computed(() => {
   let items = []
-  let categoryKey = activeCategory.value
 
   const allowedCategories = isLoggedIn.value
     ? navItems.value
     : navItems.value.filter(c => c.category !== '我的服务' && c.category !== '私密')
 
   if (activeCategory.value === 'nav-search') {
-    // 导航搜索模式：跨所有分类搜索
+    // 导航搜索模式：跨所有分类搜索，并附上完整分类路径
     allowedCategories.forEach(category => {
-      // 跳过私密分类（未解锁时）
       if (category.category === '私密' && !isPrivateUnlocked.value) {
         return
       }
-      items = items.concat(category.items)
+      category.items.forEach(item => {
+        items.push({ ...item, _categoryPath: category.category })
+      })
     })
+  } else if (activeCategory.value.startsWith('__group__:')) {
+    // 一级分组聚合视图：展示该分组下所有子分类的网站
+    const groupName = activeCategory.value.slice('__group__:'.length)
+    const groupNode = categoryTree.value.find(g => g.group === groupName)
+    if (groupNode) {
+      groupNode.categories.forEach(subCat => {
+        if (subCat.category === '私密' && !isPrivateUnlocked.value) return
+        subCat.items.forEach(item => {
+          items.push({ ...item, _categoryPath: subCat.category })
+        })
+      })
+    }
   } else if (activeCategory.value === 'frequent') {
-    // 常用：显示最常访问的网站 (去重且过滤已隐藏的网站)
+    // 常用：置顶项优先，再按点击量排序，取前 frequentLimit 个
     const seenUrls = new Set()
     const blacklist = customOrder.value._frequentBlacklist || []
     allowedCategories.forEach(category => {
@@ -2884,10 +3505,20 @@ const filteredItems = computed(() => {
         }
       })
     })
-    // 按点击次数排序，取前 16 个
+    const pinnedSet = new Set(pinnedUrls.value)
+    const limit = Number(themeSettings.value.frequentLimit) || 16
     items = items
-      .sort((a, b) => (clickCounts.value[b.url] || 0) - (clickCounts.value[a.url] || 0))
-      .slice(0, 16)
+      .sort((a, b) => {
+        const aPin = pinnedSet.has(a.url)
+        const bPin = pinnedSet.has(b.url)
+        if (aPin && !bPin) return -1
+        if (!aPin && bPin) return 1
+        if (aPin && bPin) {
+          return pinnedUrls.value.indexOf(a.url) - pinnedUrls.value.indexOf(b.url)
+        }
+        return (clickCounts.value[b.url] || 0) - (clickCounts.value[a.url] || 0)
+      })
+      .slice(0, limit)
   } else if (activeCategory.value === 'favorites') {
     // 我的收藏：显示所有收藏的项目
     allowedCategories.forEach(category => {
@@ -2913,21 +3544,29 @@ const filteredItems = computed(() => {
     }
   }
 
-  // 搜索过滤
+  // 搜索过滤（支持标题、描述、URL、内网地址及完整分类路径）
   if (debouncedQuery.value.trim()) {
     const query = debouncedQuery.value.toLowerCase()
     items = items.filter(item =>
       item.name.toLowerCase().includes(query) ||
-      (item.desc && item.desc.toLowerCase().includes(query))
+      (item.url && item.url.toLowerCase().includes(query)) ||
+      (item.lanUrl && item.lanUrl.toLowerCase().includes(query)) ||
+      (item.desc && item.desc.toLowerCase().includes(query)) ||
+      (item._categoryPath && item._categoryPath.toLowerCase().includes(query))
     )
   }
 
   return items
 })
 
-// 是否启用拖拽（常用分类和导航搜索不启用拖拽）
+// 是否启用拖拽（常用、导航搜索、分组聚合和批量管理模式下不启用拖拽）
 const enableDrag = computed(() => {
-  return activeCategory.value !== 'frequent' && activeCategory.value !== 'nav-search'
+  return (
+    activeCategory.value !== 'frequent' &&
+    activeCategory.value !== 'nav-search' &&
+    !activeCategory.value.startsWith('__group__:') &&
+    !isBatchMode.value
+  )
 })
 
 // 监听搜索查询变化，更新防抖后的搜索词
@@ -2942,6 +3581,13 @@ watch(searchQuery, (value) => {
   searchDebounceTimer = setTimeout(() => {
     debouncedQuery.value = value
   }, SEARCH_DEBOUNCE_MS)
+})
+
+// 监听自定义引擎变化，若当前选中引擎被删除则回退到默认引擎
+watch(allSearchEngines, (engines) => {
+  if (!engines.some(e => e.name === currentEngine.value?.name)) {
+    currentEngine.value = engines[0]
+  }
 })
 
 // 监听过滤结果变化，更新拖拽数组

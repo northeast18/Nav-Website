@@ -52,6 +52,7 @@ export async function onRequest(context) {
   if (
     data.iconUrl &&
     !data.iconUrl.startsWith('/') &&
+    !data.iconUrl.startsWith('text-icon:') &&
     !data.iconUrl.startsWith('text:') &&
     !isSafeHttpUrl(data.iconUrl)
   ) {

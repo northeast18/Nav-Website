@@ -34,7 +34,7 @@
           @input="$emit('update:modelValue', $event.target.value)"
           @keypress.enter="$emit('search')"
           type="text"
-          :placeholder="`在 ${currentEngine.name} 中搜索...`"
+          :placeholder="currentEngine.isLocal ? '搜索网站名称、网址、描述或分类路径...' : `在 ${currentEngine.name} 中搜索...`"
           class="w-full bg-black/5 dark:bg-gray-900/40 border border-black/10 dark:border-white/10 rounded-xl text-gray-800 dark:text-white placeholder-gray-500 dark:placeholder-gray-400 px-14 sm:px-20 py-2 sm:py-3 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary/50 transition-all shadow-inner backdrop-blur-md text-sm sm:text-base"
           ref="searchInputRef"
         />
@@ -85,6 +85,18 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
             </svg>
           </button>
+          <div class="border-t border-gray-200 dark:border-white/10 mt-1 pt-1">
+            <button
+              type="button"
+              @click="$emit('manage-engines'); $emit('close-engine-list')"
+              class="w-full px-4 py-2 flex items-center gap-2 text-xs font-medium text-primary hover:bg-primary/10 transition-colors"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+              </svg>
+              <span>管理自定义搜索引擎</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -124,7 +136,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['update:modelValue', 'search', 'open-engine-list', 'close-engine-list', 'select-engine'])
+const emit = defineEmits(['update:modelValue', 'search', 'open-engine-list', 'close-engine-list', 'select-engine', 'manage-engines'])
 
 const searchInputRef = ref(null)
 

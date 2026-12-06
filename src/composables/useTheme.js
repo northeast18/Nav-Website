@@ -1,4 +1,5 @@
 import { ref, watch, onMounted } from 'vue'
+import { isSafeHttpUrl } from '../utils/categories'
 
 // 预设主题色 (Updated to space-separated RGB for Tailwind opacity support)
 const PRESET_COLORS = {
@@ -93,7 +94,12 @@ const DEFAULT_SETTINGS = {
   saturation: 100,
   glassEffect: 30,
   blur: 10,
-  bgBrightness: 100
+  bgBrightness: 100,
+  layout: 'top',
+  cardDensity: 'normal',
+  siteTitle: '我的私人导航',
+  frequentLimit: 16,
+  customEngines: []
 }
 
 const settings = ref({ ...DEFAULT_SETTINGS })
@@ -267,6 +273,11 @@ const applyTheme = () => {
 
   root.style.setProperty('--glass-blur', `${blurPx}px`)
   root.style.setProperty('--glass-bg-opacity', bgOpacity)
+
+  // 5. 同步站点标题
+  if (typeof document !== 'undefined') {
+    document.title = (s.siteTitle && s.siteTitle.trim()) ? s.siteTitle.trim() : '我的私人导航'
+  }
 }
 
 // 处理背景上传
@@ -289,6 +300,54 @@ const setDefaultBackground = () => {
   settings.value.bgImage = ''
 }
 
+const resetDefaultSettings = () => {
+  settings.value = {
+    ...DEFAULT_SETTINGS,
+    customEngines: []
+  }
+}
+
+const exportPreferences = () => {
+  const s = settings.value
+  return {
+    mode: s.mode,
+    primaryColor: s.primaryColor,
+    backgroundType: s.backgroundType === 'custom' ? 'default' : s.backgroundType,
+    saturation: s.saturation,
+    glassEffect: s.glassEffect,
+    bgBrightness: s.bgBrightness,
+    layout: s.layout,
+    cardDensity: s.cardDensity,
+    siteTitle: s.siteTitle,
+    frequentLimit: s.frequentLimit,
+    customEngines: Array.isArray(s.customEngines) ? s.customEngines.map(e => ({ ...e })) : []
+  }
+}
+
+const applyPreferences = (prefs) => {
+  if (!prefs || typeof prefs !== 'object') return
+  const next = { ...settings.value }
+  if (['auto', 'dark', 'light'].includes(prefs.mode)) next.mode = prefs.mode
+  if (typeof prefs.primaryColor === 'string' && prefs.primaryColor.trim()) next.primaryColor = prefs.primaryColor.trim()
+  if (typeof prefs.saturation === 'number') next.saturation = Math.min(200, Math.max(0, prefs.saturation))
+  if (typeof prefs.glassEffect === 'number') next.glassEffect = Math.min(100, Math.max(0, prefs.glassEffect))
+  if (typeof prefs.bgBrightness === 'number') next.bgBrightness = Math.min(130, Math.max(70, prefs.bgBrightness))
+  if (['top', 'sidebar'].includes(prefs.layout)) next.layout = prefs.layout
+  if (['compact', 'normal', 'comfortable'].includes(prefs.cardDensity)) next.cardDensity = prefs.cardDensity
+  if (typeof prefs.siteTitle === 'string' && prefs.siteTitle.trim()) next.siteTitle = prefs.siteTitle.trim().slice(0, 40)
+  if ([8, 12, 16, 24, 32].includes(Number(prefs.frequentLimit))) next.frequentLimit = Number(prefs.frequentLimit)
+  if (Array.isArray(prefs.customEngines)) {
+    next.customEngines = prefs.customEngines
+      .filter(e => e && typeof e.name === 'string' && e.name.trim() && isSafeHttpUrl(e.url))
+      .map(e => ({
+        name: e.name.trim().slice(0, 20),
+        url: e.url.trim(),
+        icon: typeof e.icon === 'string' && isSafeHttpUrl(e.icon) ? e.icon.trim() : ''
+      }))
+  }
+  settings.value = next
+}
+
 export function useTheme() {
   onMounted(() => {
     // 从 localStorage 加载设置
@@ -296,7 +355,11 @@ export function useTheme() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved)
-        settings.value = { ...DEFAULT_SETTINGS, ...parsed }
+        settings.value = {
+          ...DEFAULT_SETTINGS,
+          ...parsed,
+          customEngines: Array.isArray(parsed.customEngines) ? parsed.customEngines : []
+        }
       } catch (e) {
         console.error('Failed to parse theme settings', e)
       }
@@ -324,6 +387,9 @@ export function useTheme() {
     PRESET_COLORS,
     handleBackgroundUpload,
     resetBackground,
-    setDefaultBackground
+    setDefaultBackground,
+    resetDefaultSettings,
+    exportPreferences,
+    applyPreferences
   }
 }

@@ -2,23 +2,49 @@
   <div
     @click="handleClick"
     @contextmenu.prevent="handleContextMenu"
-    class="group relative flex flex-col items-center justify-center py-1.5 sm:py-2 px-0 rounded-xl border transition-all duration-500 cursor-pointer h-full overflow-hidden"
+    class="group relative flex flex-col items-center justify-center rounded-xl border transition-all duration-500 cursor-pointer h-full overflow-hidden"
     :class="[
-      isFavorite ? 'bg-gradient-to-br from-primary/40 to-secondary/40 border-primary/50 shadow-lg shadow-primary/20' : 'bg-white/40 dark:bg-gray-900/60 border-black/5 dark:border-white/10 hover:border-primary/50',
-      'hover:-translate-y-2 hover:shadow-2xl hover:shadow-primary/30'
+      densityCardClass,
+      batchMode && selected
+        ? 'bg-primary/20 border-primary ring-2 ring-primary/50 shadow-lg shadow-primary/25'
+        : (isFavorite ? 'bg-gradient-to-br from-primary/40 to-secondary/40 border-primary/50 shadow-lg shadow-primary/20' : 'bg-white/40 dark:bg-gray-900/60 border-black/5 dark:border-white/10 hover:border-primary/50'),
+      batchMode ? '' : 'hover:-translate-y-2 hover:shadow-2xl hover:shadow-primary/30'
     ]"
   >
     <!-- 动态背景光效 -->
     <div class="absolute inset-0 bg-gradient-to-br from-primary/0 via-secondary/0 to-primary/0 group-hover:from-primary/10 group-hover:via-secondary/10 group-hover:to-primary/10 transition-all duration-700"></div>
 
+    <!-- 批量选择框 -->
+    <div
+      v-if="batchMode"
+      class="absolute top-1 left-1 z-20 w-4 h-4 rounded flex items-center justify-center border transition-all"
+      :class="selected ? 'bg-primary border-primary text-white' : 'bg-black/30 border-white/40 text-transparent'"
+    >
+      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
+      </svg>
+    </div>
+
     <!-- 私密标记 -->
     <span
-      v-if="item.isPublic === false"
+      v-if="!batchMode && item.isPublic === false"
       class="absolute top-1 left-1 z-10 text-amber-500/80 dark:text-amber-400/80"
       title="仅登录可见（私密链接）"
     >
       <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+      </svg>
+    </span>
+
+    <!-- 置顶标记 -->
+    <span
+      v-if="!batchMode && isPinned"
+      class="absolute top-1 z-10 text-cyan-400"
+      :class="item.isPublic === false ? 'left-4' : 'left-1'"
+      title="已置顶到常用"
+    >
+      <svg class="w-3 h-3 fill-current" viewBox="0 0 24 24">
+        <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z"/>
       </svg>
     </span>
 
@@ -44,7 +70,10 @@
       <!-- 图标光晕效果 -->
       <div class="absolute inset-0 bg-gradient-to-br from-primary/20 to-secondary/20 rounded-2xl blur-xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 scale-90 group-hover:scale-100"></div>
 
-      <div class="relative flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3">
+      <div
+        class="relative flex items-center justify-center transition-transform duration-500 group-hover:scale-110 group-hover:rotate-3"
+        :class="densityIconClass"
+      >
         <!-- 文字图标 -->
         <div
           v-if="isTextIconMode"
@@ -89,6 +118,13 @@
         {{ item.desc }}
       </p>
 
+      <!-- 分类路径徽标（搜索结果等场景） -->
+      <div v-if="categoryBadge" class="mt-0.5 px-1">
+        <span class="inline-block max-w-full truncate px-1.5 py-0.2 rounded bg-black/5 dark:bg-white/10 text-[7px] text-text-secondary">
+          {{ categoryBadge }}
+        </span>
+      </div>
+
       <!-- 最后访问时间 -->
       <div v-if="lastVisitTime" class="mt-1 flex items-center justify-center gap-0.5 text-[7px] text-text-secondary/70 group-hover:text-primary/80 transition-colors">
         <svg class="w-2 h-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -97,6 +133,19 @@
         <span>{{ lastVisitTime }}</span>
       </div>
     </div>
+
+    <!-- 快捷移动分类按钮（拖拽模式/移动端便捷入口） -->
+    <button
+      v-if="showQuickMove && !batchMode"
+      type="button"
+      @click.stop="$emit('quick-move', item)"
+      class="absolute bottom-1 right-1 z-20 p-1 rounded-lg bg-black/40 hover:bg-primary text-white/80 hover:text-white transition-colors"
+      title="移动到分类"
+    >
+      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+      </svg>
+    </button>
 
     <!-- 悬停时的边框光效 -->
     <div class="absolute inset-0 rounded-xl border-2 border-transparent group-hover:border-primary/30 transition-all duration-500 pointer-events-none"></div>
@@ -147,13 +196,49 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  isPinned: {
+    type: Boolean,
+    default: false
+  },
+  batchMode: {
+    type: Boolean,
+    default: false
+  },
+  selected: {
+    type: Boolean,
+    default: false
+  },
+  cardDensity: {
+    type: String,
+    default: 'normal'
+  },
+  categoryBadge: {
+    type: String,
+    default: ''
+  },
+  showQuickMove: {
+    type: Boolean,
+    default: false
+  },
   lastVisit: {
     type: String,
     default: null
   }
 })
 
-const emit = defineEmits(['toggle-favorite', 'record-visit', 'contextmenu'])
+const emit = defineEmits(['toggle-favorite', 'record-visit', 'contextmenu', 'toggle-select', 'quick-move'])
+
+const densityCardClass = computed(() => {
+  if (props.cardDensity === 'compact') return 'py-1 px-0'
+  if (props.cardDensity === 'comfortable') return 'py-2.5 sm:py-3 px-1'
+  return 'py-1.5 sm:py-2 px-0'
+})
+
+const densityIconClass = computed(() => {
+  if (props.cardDensity === 'compact') return 'h-8 w-8 sm:h-10 sm:w-10'
+  if (props.cardDensity === 'comfortable') return 'h-11 w-11 sm:h-14 sm:w-14'
+  return 'h-10 w-10 sm:h-12 sm:w-12'
+})
 
 const showModal = ref(false)
 const imageLoadError = ref(false)
@@ -181,6 +266,10 @@ const safeHref = (raw) => {
 }
 
 const handleClick = () => {
+  if (props.batchMode) {
+    emit('toggle-select', props.item)
+    return
+  }
   if (props.item.lanUrl) {
     showModal.value = true
   } else {

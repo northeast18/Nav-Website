@@ -63,6 +63,7 @@ export async function onRequest(context) {
             COALESCE(o.custom_icon_url, w.icon_url) as icon_url,
             COALESCE(o.custom_lan_url, w.lan_url) as lan_url,
             COALESCE(o.custom_dark_icon, w.dark_icon) as dark_icon,
+            COALESCE(o.custom_sort_order, w.sort_order, 0) as sort_order,
             w.user_id,
             w.is_public,
             COALESCE(o.is_hidden, 0) as is_hidden,
@@ -75,16 +76,45 @@ export async function onRequest(context) {
             OR (w.user_id IS NULL AND w.is_public = 0 AND ? = (SELECT id FROM users ORDER BY id ASC LIMIT 1))
           )
             AND COALESCE(o.is_hidden, 0) = 0
-          ORDER BY category, name
+          ORDER BY sort_order ASC, category, name
         `).bind(currentUser.userId, currentUser.userId, currentUser.userId, currentUser.userId)
 
         const result = await stmt.all()
         rows = result.results || []
       } catch (err) {
-        // 如果多租户表尚未迁移，安全降级回旧查询
-        console.warn('多租户联合查询失败，降级执行基础查询:', err.message)
-        const fallback = await env.DB.prepare('SELECT * FROM websites ORDER BY category, name').all()
-        rows = fallback.results || []
+        // 兼容尚未执行 004_ux_features 迁移或多租户表尚未迁移的情况
+        console.warn('联合排序查询失败，尝试降级查询:', err.message)
+        try {
+          const stmtNoSort = env.DB.prepare(`
+            SELECT 
+              w.id,
+              COALESCE(o.custom_name, w.name) as name,
+              COALESCE(o.custom_url, w.url) as url,
+              COALESCE(o.custom_category, w.category) as category,
+              COALESCE(o.custom_desc, w.desc) as desc,
+              COALESCE(o.custom_icon_url, w.icon_url) as icon_url,
+              COALESCE(o.custom_lan_url, w.lan_url) as lan_url,
+              COALESCE(o.custom_dark_icon, w.dark_icon) as dark_icon,
+              w.user_id,
+              w.is_public,
+              COALESCE(o.is_hidden, 0) as is_hidden,
+              CASE WHEN w.user_id = ? THEN 1 ELSE 0 END as is_mine
+            FROM websites w
+            LEFT JOIN user_website_overrides o ON w.id = o.website_id AND o.user_id = ?
+            WHERE (
+              (w.is_public = 1 AND w.category NOT IN ('私密', '我的服务'))
+              OR w.user_id = ?
+              OR (w.user_id IS NULL AND w.is_public = 0 AND ? = (SELECT id FROM users ORDER BY id ASC LIMIT 1))
+            )
+              AND COALESCE(o.is_hidden, 0) = 0
+            ORDER BY category, name
+          `).bind(currentUser.userId, currentUser.userId, currentUser.userId, currentUser.userId)
+          const resNoSort = await stmtNoSort.all()
+          rows = resNoSort.results || []
+        } catch {
+          const fallback = await env.DB.prepare('SELECT * FROM websites ORDER BY category, name').all()
+          rows = fallback.results || []
+        }
       }
     } else {
       // 2. 未登录访客：只读取明确标记为 is_public = 1 的公共底座网站，严格排除私密卡片
@@ -93,13 +123,23 @@ export async function onRequest(context) {
           SELECT * FROM websites
           WHERE is_public = 1
             AND category NOT IN ('私密', '我的服务')
-          ORDER BY category, name
+          ORDER BY COALESCE(sort_order, 0) ASC, category, name
         `)
         const result = await stmt.all()
         rows = result.results || []
       } catch (err) {
-        const fallback = await env.DB.prepare("SELECT * FROM websites WHERE category NOT IN ('私密', '我的服务') ORDER BY category, name").all()
-        rows = fallback.results || []
+        try {
+          const fallbackNoSort = await env.DB.prepare(`
+            SELECT * FROM websites
+            WHERE is_public = 1
+              AND category NOT IN ('私密', '我的服务')
+            ORDER BY category, name
+          `).all()
+          rows = fallbackNoSort.results || []
+        } catch {
+          const fallback = await env.DB.prepare("SELECT * FROM websites WHERE category NOT IN ('私密', '我的服务') ORDER BY category, name").all()
+          rows = fallback.results || []
+        }
       }
       // 二次过滤：隐藏被设为私密的自定义分类及其下的书签
       rows = rows.filter(row => !privateGlobalCategories.has(row.category || '默认'))
@@ -131,6 +171,7 @@ export async function onRequest(context) {
           iconUrl: row.icon_url || '',
           lanUrl: row.lan_url || null,
           darkIcon: row.dark_icon === 1,
+          sortOrder: row.sort_order ?? 0,
           isPublic: rowIsPublic,
           isMine: row.is_mine === 1 || (currentUser && row.user_id === currentUser.userId)
         })
