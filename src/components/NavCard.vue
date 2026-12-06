@@ -11,6 +11,17 @@
     <!-- 动态背景光效 -->
     <div class="absolute inset-0 bg-gradient-to-br from-primary/0 via-secondary/0 to-primary/0 group-hover:from-primary/10 group-hover:via-secondary/10 group-hover:to-primary/10 transition-all duration-700"></div>
 
+    <!-- 私密标记 -->
+    <span
+      v-if="item.isPublic === false"
+      class="absolute top-1 left-1 z-10 text-amber-500/80 dark:text-amber-400/80"
+      title="仅登录可见（私密链接）"
+    >
+      <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+      </svg>
+    </span>
+
     <!-- 收藏标记 -->
     <button
       @click.stop="toggleFavorite"
@@ -95,8 +106,9 @@
       <div class="bg-gradient-to-br from-gray-800/95 to-gray-900/95 border border-white/10 rounded-2xl shadow-2xl p-2 transform transition-all" @click.stop>
         <div class="relative z-10 flex items-center gap-1">
           <a
-            :href="item.lanUrl"
+            :href="safeHref(item.lanUrl)"
             target="_blank"
+            rel="noopener noreferrer"
             @click="handleLinkClick"
             class="group/btn flex items-center justify-center p-2 rounded-xl bg-gray-700/40 hover:bg-primary/80 transition-all duration-300 border border-white/5 hover:border-primary/50 hover:shadow-lg hover:shadow-primary/30"
             title="内网地址"
@@ -107,8 +119,9 @@
           </a>
 
           <a
-            :href="item.url"
+            :href="safeHref(item.url)"
             target="_blank"
+            rel="noopener noreferrer"
             @click="handleLinkClick"
             class="group/btn flex items-center justify-center p-2 rounded-xl bg-gray-700/40 hover:bg-secondary/80 transition-all duration-300 border border-white/5 hover:border-secondary/50 hover:shadow-lg hover:shadow-secondary/30"
             title="外网地址"
@@ -157,16 +170,28 @@ watch(
   { immediate: true }
 )
 
+const safeHref = (raw) => {
+  if (!raw || typeof raw !== 'string') return '#'
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : '#'
+  } catch {
+    return '#'
+  }
+}
+
 const handleClick = () => {
   if (props.item.lanUrl) {
     showModal.value = true
   } else {
+    const targetUrl = safeHref(props.item.url)
+    if (targetUrl === '#') return
     // 记录点击并打开链接
     if (props.onClick) {
       props.onClick(props.item)
     }
     emit('record-visit', props.item)
-    window.open(props.item.url, '_blank')
+    window.open(targetUrl, '_blank', 'noopener,noreferrer')
   }
 }
 

@@ -243,7 +243,11 @@ import { ref, computed } from 'vue'
 
 const props = defineProps({
   show: Boolean,
-  categories: Array
+  categories: Array,
+  getAuthHeaders: {
+    type: Function,
+    default: null
+  }
 })
 
 const emit = defineEmits(['close', 'refresh'])
@@ -340,12 +344,24 @@ const importBookmarks = async () => {
     return
   }
 
+  let authHeaders = {}
+  if (props.getAuthHeaders) {
+    authHeaders = await props.getAuthHeaders()
+    if (!authHeaders) {
+      return
+    }
+  }
+
   isImporting.value = true
 
   try {
     const response = await fetch('/api/websites/batch-import', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders
+      },
       body: JSON.stringify({
         websites: selectedBookmarks.value.map(b => ({
           name: b.name,
@@ -360,6 +376,10 @@ const importBookmarks = async () => {
     })
 
     const result = await response.json()
+    if (!response.ok) {
+      alert('导入失败：' + (result.error || result.message || `HTTP ${response.status}`))
+      return
+    }
     importResult.value = result
     stage.value = 4
   } catch (error) {

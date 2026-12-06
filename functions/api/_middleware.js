@@ -1,12 +1,38 @@
 /**
- * 公共鉴权中间件 - 安全升级（P0）
+ * 公共鉴权中间件 - 安全加固版
  *
  * 功能：
- * 1. PBKDF2 密码哈希
- * 2. 会话管理（创建、验证、撤销）
- * 3. 请求鉴权中间件
- * 4. 统一响应格式
+ * 1. PBKDF2 密码哈希与常量时间比较
+ * 2. HttpOnly Cookie + Bearer Token 双模会话管理
+ * 3. 统一写操作与运维接口鉴权中间件（含防暴破限流）
+ * 4. URL 协议校验与内网 SSRF 防护
+ * 5. 统一响应格式与安全响应头
  */
+
+export const SESSION_COOKIE_NAME = 'nav_session'
+
+/**
+ * 常量时间字符串比较（防止时序攻击）
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function timingSafeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') {
+    return false
+  }
+  const encoder = new TextEncoder()
+  const bytesA = encoder.encode(a)
+  const bytesB = encoder.encode(b)
+  const maxLen = Math.max(bytesA.length, bytesB.length)
+  let diff = bytesA.length ^ bytesB.length
+  for (let i = 0; i < maxLen; i++) {
+    const byteA = i < bytesA.length ? bytesA[i] : 0
+    const byteB = i < bytesB.length ? bytesB[i] : 0
+    diff |= byteA ^ byteB
+  }
+  return diff === 0
+}
 
 // ============================================================================
 // 密码哈希 - PBKDF2
@@ -76,13 +102,13 @@ export async function verifyPassword(password, storedHash) {
       const hashBuffer = await crypto.subtle.digest('SHA-256', data)
       const hashArray = Array.from(new Uint8Array(hashBuffer))
       const computedHash = hashArray.map(b => b.toString(16).padStart(2, '0')).join('')
-      return computedHash === storedHash
+      return timingSafeEqual(computedHash, storedHash)
     }
 
     // 新格式验证（PBKDF2）
     const salt = new Uint8Array(saltHex.match(/.{2}/g).map(b => parseInt(b, 16)))
     const computedHash = await hashPassword(password, salt)
-    return computedHash === storedHash
+    return timingSafeEqual(computedHash, storedHash)
   } catch (error) {
     console.error('密码验证错误:', error)
     return false
@@ -393,39 +419,354 @@ export async function clearFailedAttempts(env, ip, action) {
 }
 
 // ============================================================================
-// 请求鉴权
+// Cookie 与请求鉴权
 // ============================================================================
 
 /**
- * 从请求中提取并验证会话
+ * 解析请求中的 Cookie
+ * @param {Request} request
+ * @returns {Record<string, string>}
+ */
+export function parseCookies(request) {
+  const cookieHeader = request.headers.get('Cookie') || ''
+  const cookies = {}
+  if (!cookieHeader) return cookies
+
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    const name = part.slice(0, idx).trim()
+    const value = part.slice(idx + 1).trim()
+    if (!name) continue
+    try {
+      cookies[name] = decodeURIComponent(value)
+    } catch {
+      cookies[name] = value
+    }
+  }
+  return cookies
+}
+
+/**
+ * 判断请求是否处于 HTTPS 环境
+ * @param {Request} request
+ * @returns {boolean}
+ */
+function isHttpsRequest(request) {
+  try {
+    return new URL(request.url).protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 构造 HttpOnly 会话 Set-Cookie 头值
+ * @param {string} token
+ * @param {number} maxAgeSeconds
+ * @param {Request} request
+ * @returns {string}
+ */
+export function buildSessionCookie(token, maxAgeSeconds = 30 * 86400, request = null) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`
+  ]
+  if (request && isHttpsRequest(request)) {
+    parts.push('Secure')
+  }
+  return parts.join('; ')
+}
+
+/**
+ * 构造清除会话 Cookie 的 Set-Cookie 头值
+ * @param {Request} request
+ * @returns {string}
+ */
+export function buildClearSessionCookie(request = null) {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0'
+  ]
+  if (request && isHttpsRequest(request)) {
+    parts.push('Secure')
+  }
+  return parts.join('; ')
+}
+
+/**
+ * 提取请求中的 Bearer Token（不读取 Cookie）
+ * @param {Request} request
+ * @returns {string|null}
+ */
+export function extractBearerToken(request) {
+  const authHeader = request.headers.get('Authorization')
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null
+  }
+  const token = authHeader.substring(7).trim()
+  return token || null
+}
+
+/**
+ * 从请求中提取并验证会话（优先 Bearer Token，回退 HttpOnly Cookie）
  * @param {Request} request - HTTP 请求对象
  * @param {object} env - Cloudflare 环境对象
  * @returns {Promise<object|null>} 用户信息或 null
  */
 export async function authenticateRequest(request, env) {
-  const authHeader = request.headers.get('Authorization')
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null
+  const bearerToken = extractBearerToken(request)
+  if (bearerToken) {
+    const session = await validateSession(env, bearerToken)
+    if (session) return session
   }
 
-  const token = authHeader.substring(7)
-  return await validateSession(env, token)
+  const cookies = parseCookies(request)
+  const cookieToken = cookies[SESSION_COOKIE_NAME]
+  if (cookieToken && cookieToken !== bearerToken) {
+    const session = await validateSession(env, cookieToken)
+    if (session) return session
+  }
+
+  return null
 }
 
 /**
- * 从请求中提取 token（不验证）
+ * 从请求中提取 token（优先 Bearer，回退 Cookie，不验证）
  * @param {Request} request - HTTP 请求对象
  * @returns {string|null} token 或 null
  */
 export function extractTokenFromRequest(request) {
-  const authHeader = request.headers.get('Authorization')
+  const bearerToken = extractBearerToken(request)
+  if (bearerToken) return bearerToken
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null
+  const cookies = parseCookies(request)
+  return cookies[SESSION_COOKIE_NAME] || null
+}
+
+/**
+ * 统一写操作鉴权（支持管理员密码、User Bearer Token 与 HttpOnly Cookie）
+ * @param {Request} request
+ * @param {object} env
+ * @param {object} options
+ * @returns {Promise<{authorized: boolean, isAdmin?: boolean, currentUser?: object|null, response?: Response}>}
+ */
+export async function authorizeWriteRequest(request, env, options = {}) {
+  const {
+    allowUser = true,
+    allowAdmin = true,
+    rateLimitAction = 'admin'
+  } = options
+
+  const clientIp = getClientIp(request)
+  const isLocked = await checkRateLimit(env, clientIp, rateLimitAction)
+  if (isLocked) {
+    return {
+      authorized: false,
+      response: jsonResponse({
+        error: '尝试次数过多，请15分钟后再试',
+        locked: true
+      }, 429)
+    }
   }
 
-  return authHeader.substring(7)
+  const bearerToken = extractBearerToken(request)
+  let isAdmin = false
+  let currentUser = null
+
+  if (allowAdmin && bearerToken) {
+    const correctAdminPassword = await getAdminPassword(env)
+    if (correctAdminPassword && timingSafeEqual(bearerToken, correctAdminPassword)) {
+      isAdmin = true
+    }
+  }
+
+  if (!isAdmin && allowUser) {
+    currentUser = await authenticateRequest(request, env)
+  }
+
+  if (!isAdmin && !currentUser) {
+    await recordFailedAttempt(env, clientIp, rateLimitAction)
+    return {
+      authorized: false,
+      response: unauthorizedResponse(
+        allowUser ? '您需要提供正确的管理员密码或登录账号后才能执行此操作' : '需要管理员密码授权'
+      )
+    }
+  }
+
+  await clearFailedAttempts(env, clientIp, rateLimitAction)
+  return {
+    authorized: true,
+    isAdmin,
+    currentUser
+  }
+}
+
+/**
+ * 运维 / 初始化 / 调试接口鉴权（Fail-Closed）
+ * @param {Request} request
+ * @param {object} env
+ * @returns {Promise<{authorized: boolean, response?: Response}>}
+ */
+export async function authorizeMaintenanceRequest(request, env) {
+  const clientIp = getClientIp(request)
+  const isLocked = await checkRateLimit(env, clientIp, 'maintenance')
+  if (isLocked) {
+    return {
+      authorized: false,
+      response: jsonResponse({
+        error: '尝试次数过多，请15分钟后再试',
+        locked: true
+      }, 429)
+    }
+  }
+
+  const setupToken = env.SETUP_TOKEN ? String(env.SETUP_TOKEN) : null
+  const adminPassword = await getAdminPassword(env)
+
+  if (!setupToken && !adminPassword) {
+    return {
+      authorized: false,
+      response: jsonResponse({
+        error: '服务器未配置 SETUP_TOKEN 或 ADMIN_PASSWORD，运维接口已禁用'
+      }, 503)
+    }
+  }
+
+  const headerSetupToken = request.headers.get('X-Setup-Token')
+  const bearerToken = extractBearerToken(request)
+  const provided = (headerSetupToken || bearerToken || '').trim()
+
+  const matchesSetup = !!(provided && setupToken && timingSafeEqual(provided, setupToken))
+  const matchesAdmin = !!(provided && adminPassword && timingSafeEqual(provided, adminPassword))
+
+  if (!matchesSetup && !matchesAdmin) {
+    await recordFailedAttempt(env, clientIp, 'maintenance')
+    return {
+      authorized: false,
+      response: unauthorizedResponse('运维接口未授权：请提供有效的 SETUP_TOKEN 或管理员密码')
+    }
+  }
+
+  await clearFailedAttempts(env, clientIp, 'maintenance')
+  return { authorized: true }
+}
+
+// ============================================================================
+// URL 与 SSRF 防护
+// ============================================================================
+
+/**
+ * 验证 URL 是否为安全的 http / https 链接
+ * @param {string} rawUrl
+ * @returns {boolean}
+ */
+export function isSafeHttpUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 检查 IPv4 四段数字是否处于内网/保留段
+ * @param {number[]} octets
+ * @returns {boolean}
+ */
+function isPrivateOrReservedIpv4(octets) {
+  if (octets.length !== 4 || octets.some(n => Number.isNaN(n) || n < 0 || n > 255)) {
+    return true
+  }
+  const [a, b] = octets
+  if (a === 0) return true // 0.0.0.0/8
+  if (a === 10) return true // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true // 100.64.0.0/10 CGNAT
+  if (a === 127) return true // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true // 169.254.0.0/16 link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
+  if (a === 192 && b === 168) return true // 192.168.0.0/16
+  if (a === 192 && b === 0 && octets[2] === 0) return true // 192.0.0.0/24
+  if (a === 192 && b === 0 && octets[2] === 2) return true // 192.0.2.0/24 TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true // 198.18.0.0/15 benchmark
+  if (a >= 224) return true // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
+  return false
+}
+
+/**
+ * 检查主机名是否为内网/回环/元数据/保留地址（防 SSRF）
+ * @param {string} hostname
+ * @returns {boolean}
+ */
+export function isBlockedHost(hostname) {
+  if (typeof hostname !== 'string') return true
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
+  if (!host) return true
+
+  // 常见本地及内部保留域名
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.arpa')
+  ) {
+    return true
+  }
+
+  // IPv6 检查
+  if (host.includes(':')) {
+    if (host === '::' || host === '::1' || host === '0:0:0:0:0:0:0:1' || host === '0:0:0:0:0:0:0:0') {
+      return true
+    }
+    const firstHextet = host.split(':')[0]
+    // fc00::/7 (fc00..fdff) 唯一本地地址, fe80::/10 (fe80..febf) 链路本地, ff00::/8 组播
+    if (
+      /^fc[0-9a-f]{2}$/.test(firstHextet) ||
+      /^fd[0-9a-f]{2}$/.test(firstHextet) ||
+      /^fe[89ab][0-9a-f]$/.test(firstHextet) ||
+      /^ff[0-9a-f]{2}$/.test(firstHextet)
+    ) {
+      return true
+    }
+    // ::ffff:a.b.c.d IPv4 映射地址
+    if (host.startsWith('::ffff:')) {
+      const mapped = host.slice(7)
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(mapped)) {
+        return isPrivateOrReservedIpv4(mapped.split('.').map(n => parseInt(n, 10)))
+      }
+      // 十六进制压缩形式 ::ffff:7f00:1 等全部保守拦截
+      return true
+    }
+    return false
+  }
+
+  // 拦截纯整数、十六进制、八进制或非标准段数的伪装 IPv4（如 2130706433, 0x7f000001, 0177.0.0.1）
+  const parts = host.split('.')
+  const allNumericLike = parts.every(p => /^(0x[0-9a-f]+|0[0-7]*|[0-9]+)$/i.test(p))
+  if (allNumericLike) {
+    if (parts.length !== 4) {
+      return true
+    }
+    // 禁止八进制(前导0且长度>1)或十六进制段
+    if (parts.some(p => /^0x/i.test(p) || (p.length > 1 && p.startsWith('0')))) {
+      return true
+    }
+    return isPrivateOrReservedIpv4(parts.map(n => parseInt(n, 10)))
+  }
+
+  return false
 }
 
 // ============================================================================
@@ -436,16 +777,39 @@ export function extractTokenFromRequest(request) {
  * 返回 JSON 响应
  * @param {object} data - 响应数据
  * @param {number} status - HTTP 状态码
+ * @param {Headers|Record<string, string>} extraHeaders - 额外响应头
  * @returns {Response} Response 对象
  */
-export function jsonResponse(data, status = 200) {
+export function jsonResponse(data, status = 200, extraHeaders = {}) {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-cache, no-store, must-revalidate',
+    'X-Content-Type-Options': 'nosniff'
+  })
+
+  if (extraHeaders instanceof Headers) {
+    extraHeaders.forEach((value, key) => {
+      if (key.toLowerCase() === 'set-cookie') {
+        headers.append('Set-Cookie', value)
+      } else {
+        headers.set(key, value)
+      }
+    })
+  } else if (extraHeaders && typeof extraHeaders === 'object') {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      if (value === undefined || value === null) continue
+      if (key.toLowerCase() === 'set-cookie') {
+        headers.append('Set-Cookie', value)
+      } else {
+        headers.set(key, value)
+      }
+    }
+  }
+
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-cache, no-store, must-revalidate'
-    }
+    headers
   })
 }
 
@@ -492,7 +856,7 @@ export function corsOptionsResponse(methods = ['GET', 'POST', 'OPTIONS']) {
     headers: {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': methods.join(', '),
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Setup-Token',
       'Access-Control-Max-Age': '86400' // 24 小时
     }
   })

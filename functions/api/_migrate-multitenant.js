@@ -11,7 +11,11 @@
  * Header: Authorization: Bearer <admin_password>
  */
 
-import { jsonResponse, corsOptionsResponse, getAdminPassword } from './_middleware.js'
+import {
+  authorizeMaintenanceRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from './_middleware.js'
 
 export async function onRequest(context) {
   const { request, env } = context
@@ -26,17 +30,10 @@ export async function onRequest(context) {
   }
 
   try {
-    // 验证管理员密码
-    const authHeader = request.headers.get('Authorization')
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: '需要管理员密码授权' }, 401)
-    }
-
-    const adminPassword = authHeader.substring(7)
-    const correctAdminPassword = await getAdminPassword(env)
-
-    if (!correctAdminPassword || adminPassword !== correctAdminPassword) {
-      return jsonResponse({ error: '管理员密码错误' }, 401)
+    // 运维鉴权（支持 SETUP_TOKEN 或 ADMIN_PASSWORD，未配置密钥时 Fail-Closed）
+    const auth = await authorizeMaintenanceRequest(request, env)
+    if (!auth.authorized) {
+      return auth.response
     }
 
     const changes = []

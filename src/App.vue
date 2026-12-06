@@ -657,6 +657,25 @@
               >
             </div>
 
+            <!-- 细粒度私密开关（站长底座模式可切换公开/私密） -->
+            <div v-if="isAdminBaseMode" class="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-black/5 dark:border-white/5">
+              <div class="flex items-center gap-2">
+                <input
+                  :checked="!editForm.isPublic"
+                  @change="editForm.isPublic = !$event.target.checked"
+                  type="checkbox"
+                  id="editPrivateLink"
+                  class="w-4 h-4 rounded border-gray-300 dark:border-white/10 bg-white dark:bg-gray-900/50 text-amber-500 focus:ring-amber-500/50"
+                >
+                <label for="editPrivateLink" class="text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+                  仅登录可见（私密链接）
+                </label>
+              </div>
+              <span class="text-xs text-gray-400">
+                {{ editForm.isPublic ? '全站公开' : '访客不可见' }}
+              </span>
+            </div>
+
             <!-- 图标配置 -->
             <div class="border-t border-black/5 dark:border-white/5 pt-4 space-y-4">
               <label class="block text-gray-700 dark:text-gray-300 text-sm font-medium">图标配置</label>
@@ -832,6 +851,7 @@
     <BookmarkImport
       :show="showBookmarkImport"
       :categories="uniqueCategories"
+      :get-auth-headers="getWriteAuthHeaders"
       @close="showBookmarkImport = false"
       @refresh="refreshNavData"
     />
@@ -849,6 +869,8 @@
       :loading="addWebsiteLoading"
       :error="addWebsiteError"
       :categories="uniqueCategories"
+      :is-admin-mode="isAdminBaseMode"
+      :is-logged-in="isLoggedIn"
       :initialCategory="activeCategory === 'frequent' || activeCategory === 'favorites' ? (navItems.length > 0 ? navItems[0].category : '') : activeCategory"
       @close="showAddWebsiteModal = false"
       @submit="submitAddWebsite"
@@ -940,13 +962,12 @@ const handlePrivatePasswordChanged = () => {
   setTimeout(() => syncStatus.value = null, 3000)
 }
 
-const handleUserPasswordChanged = ({ token, userId, username }) => {
-  userToken.value = token
+const handleUserPasswordChanged = ({ userId, username }) => {
+  userToken.value = ''
   currentUser.value = { username, userId }
-  localStorage.setItem('userToken', token)
+  localStorage.removeItem('userToken')
+  localStorage.removeItem('syncAuthToken')
   localStorage.setItem('currentUser', JSON.stringify({ username, userId }))
-  localStorage.setItem('syncAuthToken', token)
-  syncAuthToken.value = token
   syncStatus.value = { type: 'success', message: '✅ 账号密码已更新' }
   setTimeout(() => syncStatus.value = null, 3000)
 }
@@ -958,7 +979,8 @@ const addWebsiteForm = ref({
   category: '',
   iconUrl: '',
   lanUrl: '',
-  darkIcon: false
+  darkIcon: false,
+  isPublic: true
 })
 const addWebsiteLoading = ref(false)
 const addWebsiteError = ref('')
@@ -1003,6 +1025,7 @@ const toggleAdminBaseMode = async () => {
   try {
     const response = await fetch('/api/auth/verify-admin', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: adminPassword })
     })
@@ -1022,20 +1045,22 @@ const toggleAdminBaseMode = async () => {
   }
 }
 
-// 获取写操作鉴权令牌（站长底座模式优先使用管理员密码，否则使用已登录用户 Token）
-const getWriteAuthToken = async () => {
+// 获取写操作鉴权请求头（站长底座模式或访客写操作使用管理员密码 Bearer；已登录普通用户依赖 HttpOnly Cookie）
+const getWriteAuthHeaders = async () => {
   if (isAdminBaseMode.value) {
     const adminPassword = await requestAdminPassword()
     if (!adminPassword) {
       isAdminBaseMode.value = false
       return null
     }
-    return adminPassword
+    return { Authorization: `Bearer ${adminPassword}` }
   }
-  if (isLoggedIn.value && userToken.value) {
-    return userToken.value
+  if (isLoggedIn.value) {
+    return userToken.value ? { Authorization: `Bearer ${userToken.value}` } : {}
   }
-  return await requestAdminPassword()
+  const adminPassword = await requestAdminPassword()
+  if (!adminPassword) return null
+  return { Authorization: `Bearer ${adminPassword}` }
 }
 
 // 请求管理员密码
@@ -1115,6 +1140,7 @@ const editForm = ref({
   iconUrl: '',
   lanUrl: '',
   darkIcon: false,
+  isPublic: true,
   category: ''
 })
 const editIconType = ref('image') // 'image' | 'text'
@@ -1179,12 +1205,18 @@ const isAutoFilling = ref(false)
 // 自动匹配图标
 const autoFillIcons = async () => {
   if (isAutoFilling.value) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
   if (!confirm('将为所有缺少图标的网站自动匹配图标，是否继续？')) return
   isAutoFilling.value = true
   try {
     const response = await fetch(`${API_BASE}/api/websites/autofill-icons`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders
+      }
     })
     const result = await response.json()
     if (result.success) {
@@ -1206,9 +1238,9 @@ let syncDirty = false
 let syncPending = false
 
 // === 用户登录状态 ===
-const isLoggedIn = ref(!!localStorage.getItem('userToken'))  // 是否已登录
+const isLoggedIn = ref(!!localStorage.getItem('currentUser') || !!localStorage.getItem('userToken'))  // 是否已登录（挂载后会通过 /api/auth/me 校验 Cookie）
 const currentUser = ref(JSON.parse(localStorage.getItem('currentUser') || 'null'))  // 当前用户信息
-const userToken = ref(localStorage.getItem('userToken') || '')  // 用户 token
+const userToken = ref(localStorage.getItem('userToken') || '')  // 仅保留内存或历史迁移，不再持久化到 localStorage
 
 // 登录表单状态
 const loginUsername = ref('')
@@ -1253,6 +1285,7 @@ const handleFileUpload = async (event) => {
 
     const response = await fetch('/api/upload/image', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Authorization': `Bearer ${adminPassword}`
       },
@@ -1309,10 +1342,12 @@ const handleCategoryClick = async (item) => {
     passwordErrorMessage.value = ''
 
     // 查询当前用户是否已设置过个人私密密码
-    if (isLoggedIn.value && userToken.value) {
+    if (isLoggedIn.value) {
       try {
+        const headers = userToken.value ? { 'Authorization': `Bearer ${userToken.value}` } : {}
         const res = await fetch('/api/private/status', {
-          headers: { 'Authorization': `Bearer ${userToken.value}` }
+          credentials: 'same-origin',
+          headers
         })
         const data = await res.json()
         if (data.isLoggedIn && !data.hasPassword) {
@@ -1341,15 +1376,16 @@ const editCategory = async (oldName) => {
     return
   }
 
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   try {
     const response = await fetch('/api/categories/rename', {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify({ oldName, newName })
     })
@@ -1380,15 +1416,16 @@ const deleteCategory = async (categoryName) => {
     return
   }
 
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   try {
     const response = await fetch('/api/categories/delete', {
       method: 'DELETE',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify({ name: categoryName })
     })
@@ -1416,15 +1453,16 @@ const createNewCategory = async () => {
     return
   }
 
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   try {
     const response = await fetch('/api/categories/create', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify({ name: name.trim() })
     })
@@ -1641,6 +1679,7 @@ const handleRegister = async () => {
   try {
     const response = await fetch('/api/auth/register', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: registerUsername.value,
@@ -1673,6 +1712,7 @@ const handleLogin = async () => {
   try {
     const response = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: loginUsername.value,
@@ -1683,15 +1723,14 @@ const handleLogin = async () => {
     const result = await response.json()
 
     if (response.ok && result.success) {
-      // 登录成功，保存用户信息
-      userToken.value = result.token
+      // 登录成功，会话由 HttpOnly Cookie 维护，不再将敏感 Token 写入 localStorage
+      userToken.value = ''
       currentUser.value = { username: result.username, userId: result.userId }
       isLoggedIn.value = true
 
-      localStorage.setItem('userToken', result.token)
+      localStorage.removeItem('userToken')
+      localStorage.removeItem('syncAuthToken')
       localStorage.setItem('currentUser', JSON.stringify({ username: result.username, userId: result.userId }))
-      localStorage.setItem('syncAuthToken', result.token) // 用用户 token 替换设备 ID
-      syncAuthToken.value = result.token
 
       // 登录成功后打开云同步弹窗，让用户选择上传或下载
       syncStatus.value = { type: 'info', message: `👋 欢迎回来，${result.username}！请选择同步方式` }
@@ -1712,8 +1751,19 @@ const handleLogin = async () => {
   }
 }
 
-// 用户退出登录
-const handleLogout = () => {
+// 用户退出登录（调用服务端撤销会话并清除 HttpOnly Cookie）
+const handleLogout = async () => {
+  try {
+    const headers = userToken.value ? { 'Authorization': `Bearer ${userToken.value}` } : {}
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers
+    })
+  } catch (e) {
+    console.warn('调用登出接口失败:', e)
+  }
+
   isLoggedIn.value = false
   currentUser.value = null
   userToken.value = ''
@@ -1721,7 +1771,7 @@ const handleLogout = () => {
 
   localStorage.removeItem('userToken')
   localStorage.removeItem('currentUser')
-  localStorage.setItem('syncAuthToken', syncAuthToken.value)
+  localStorage.removeItem('syncAuthToken')
 
   // 退出登录时，重置私密分类解锁状态、站长底座模式和当前选中分类
   isPrivateUnlocked.value = false
@@ -1772,6 +1822,32 @@ onMounted(async () => {
     currentUser.value = null
     isLoggedIn.value = false
     console.log('✓ 旧 token 已清除，请重新登录')
+  }
+
+  // 向服务端校验 HttpOnly Cookie（或遗留 token）的真实会话态
+  try {
+    const meHeaders = userToken.value ? { 'Authorization': `Bearer ${userToken.value}` } : {}
+    const meRes = await fetch('/api/auth/me', {
+      credentials: 'same-origin',
+      headers: meHeaders
+    })
+    if (meRes.ok) {
+      const meData = await meRes.json()
+      if (meData.authenticated) {
+        isLoggedIn.value = true
+        currentUser.value = { username: meData.username, userId: meData.userId }
+        localStorage.setItem('currentUser', JSON.stringify(currentUser.value))
+      } else {
+        isLoggedIn.value = false
+        currentUser.value = null
+        userToken.value = ''
+        localStorage.removeItem('userToken')
+        localStorage.removeItem('currentUser')
+        localStorage.removeItem('syncAuthToken')
+      }
+    }
+  } catch (e) {
+    console.warn('校验登录态失败:', e)
   }
 
   // 加载导航网站数据（从 D1 数据库）
@@ -1930,12 +2006,14 @@ const verifyPassword = async () => {
     }
 
     try {
+      const headers = { 'Content-Type': 'application/json' }
+      if (userToken.value) {
+        headers['Authorization'] = `Bearer ${userToken.value}`
+      }
       const response = await fetch('/api/private/set-password', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${userToken.value}`
-        },
+        credentials: 'same-origin',
+        headers,
         body: JSON.stringify({ password: passwordInput.value.trim() })
       })
 
@@ -1969,6 +2047,7 @@ const verifyPassword = async () => {
 
     const response = await fetch('/api/private/verify', {
       method: 'POST',
+      credentials: 'same-origin',
       headers,
       body: JSON.stringify({ password: passwordInput.value })
     })
@@ -2086,6 +2165,7 @@ const friendContextMenuItems = computed(() => {
         try {
           const response = await fetch('/api/websites/delete', {
             method: 'DELETE',
+            credentials: 'same-origin',
             headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${adminPassword}`
@@ -2228,6 +2308,7 @@ const openEditModal = (item) => {
     iconUrl: item.iconUrl || '',
     lanUrl: item.lanUrl || '',
     darkIcon: item.darkIcon || false,
+    isPublic: item.isPublic !== false,
     category: activeCategory.value === 'nav-search' || activeCategory.value === 'frequent' || activeCategory.value === 'favorites'
       ? navItems.value.find(cat => cat.items.some(i => i.id === item.id))?.category || ''
       : activeCategory.value
@@ -2254,8 +2335,8 @@ const openEditModal = (item) => {
 
 // 保存编辑
 const saveEdit = async () => {
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   // 针对文字图标拼装字符串
   const submitData = { ...editForm.value }
@@ -2275,9 +2356,10 @@ const saveEdit = async () => {
   try {
     const response = await fetch('/api/websites/update', {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify(submitData)
     })
@@ -2326,8 +2408,8 @@ const submitAddWebsite = async (formData) => {
     return
   }
 
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   addWebsiteLoading.value = true
   addWebsiteError.value = ''
@@ -2335,9 +2417,10 @@ const submitAddWebsite = async (formData) => {
   try {
     const response = await fetch('/api/websites/add', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify(formData)
     })
@@ -2379,15 +2462,16 @@ const deleteWebsite = async (item) => {
 
   if (!confirmed) return
 
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   try {
     const response = await fetch('/api/websites/delete', {
       method: 'DELETE',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${authToken}`
+        ...authHeaders
       },
       body: JSON.stringify({ id: item.id })
     })
@@ -2409,17 +2493,18 @@ const deleteWebsite = async (item) => {
 
 // 移动网站到其他分类
 const moveWebsiteToCategory = async (item, targetCategory) => {
-  const authToken = await getWriteAuthToken()
-  if (!authToken) return
+  const authHeaders = await getWriteAuthHeaders()
+  if (!authHeaders) return
 
   try {
     // 特殊处理：移动到友情链接时，执行复制操作（保留原记录）
     if (targetCategory === '友情链接') {
       const response = await fetch('/api/websites/add', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${authToken}`
+          ...authHeaders
         },
         body: JSON.stringify({
           name: item.name,
@@ -2447,9 +2532,10 @@ const moveWebsiteToCategory = async (item, targetCategory) => {
       // 正常移动：更新现有记录的分类
       const response = await fetch('/api/websites/update', {
         method: 'PUT',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${authToken}`
+          ...authHeaders
         },
         body: JSON.stringify({
           id: item.id,
@@ -2562,17 +2648,15 @@ const syncToCloud = async () => {
     // 从 localStorage 读取最新的分类顺序（确保是最新值）
     const latestCategoryOrder = JSON.parse(localStorage.getItem('navCategoryOrder') || '[]')
 
-    console.log('📤 准备上传到云端:')
-    console.log('  - 使用的 token:', syncAuthToken.value)
-    console.log('  - categoryOrder 数据:', latestCategoryOrder)
-    console.log('  - categoryOrder 长度:', latestCategoryOrder.length)
+    const syncHeaders = { 'Content-Type': 'application/json' }
+    if (userToken.value) {
+      syncHeaders['Authorization'] = `Bearer ${userToken.value}`
+    }
 
     const response = await fetch(`${API_BASE}/api/sync/save`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${syncAuthToken.value}`
-      },
+      credentials: 'same-origin',
+      headers: syncHeaders,
       body: JSON.stringify({
         favorites: [...favorites.value],
         order: customOrder.value,
@@ -2612,10 +2696,10 @@ const syncToCloud = async () => {
 const syncFromCloud = async () => {
   isSyncing.value = true
   try {
+    const syncHeaders = userToken.value ? { 'Authorization': `Bearer ${userToken.value}` } : {}
     const response = await fetch(`${API_BASE}/api/sync/read`, {
-      headers: {
-        'Authorization': `Bearer ${syncAuthToken.value}`
-      }
+      credentials: 'same-origin',
+      headers: syncHeaders
     })
     const data = await response.json()
 

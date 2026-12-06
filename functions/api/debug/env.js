@@ -1,16 +1,25 @@
-// 调试端点 - 检查环境变量和绑定
+import {
+  authorizeMaintenanceRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
+
+// 调试端点 - 检查环境变量和绑定（强制运维鉴权）
 export async function onRequest(context) {
   const { env, request } = context
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
-      }
-    })
+    return corsOptionsResponse(['GET', 'OPTIONS'])
+  }
+
+  if (request.method !== 'GET') {
+    return jsonResponse({ error: 'Method not allowed' }, 405)
+  }
+
+  const auth = await authorizeMaintenanceRequest(request, env)
+  if (!auth.authorized) {
+    return auth.response
   }
 
   try {
@@ -19,7 +28,10 @@ export async function onRequest(context) {
       bindings: {
         DB: !!env.DB,
         NAV_KV: !!env.NAV_KV,
-        PRIVATE_PASSWORD: !!env.PRIVATE_PASSWORD
+        NAV_IMAGES: !!env.NAV_IMAGES,
+        PRIVATE_PASSWORD: !!env.PRIVATE_PASSWORD,
+        ADMIN_PASSWORD: !!env.ADMIN_PASSWORD,
+        SETUP_TOKEN: !!env.SETUP_TOKEN
       },
       testDB: null,
       testKV: null
@@ -69,23 +81,12 @@ export async function onRequest(context) {
       }
     }
 
-    return new Response(JSON.stringify(debugInfo, null, 2), {
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
-      }
-    })
+    return jsonResponse(debugInfo, 200)
 
   } catch (error) {
-    return new Response(JSON.stringify({
+    return jsonResponse({
       error: 'Debug failed',
       message: error.message
-    }, null, 2), {
-      status: 500,
-      headers: {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*'
-      }
-    })
+    }, 500)
   }
 }

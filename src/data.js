@@ -19,6 +19,7 @@ export async function fetchNavItems(token = null) {
 
     const response = await fetch(apiPath, {
       headers,
+      credentials: 'same-origin',
       cache: 'no-store'
     })
 

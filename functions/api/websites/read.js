@@ -1,18 +1,16 @@
-import { validateSession } from '../_middleware.js'
+import {
+  authenticateRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
 
-// 从 D1 数据库读取网站数据（支持多租户与用户个性化覆盖）
+// 从 D1 数据库读取网站数据（支持多租户、细粒度私密控制与用户个性化覆盖）
 export async function onRequest(context) {
   const { request, env } = context
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['GET', 'OPTIONS'])
   }
 
   if (request.method !== 'GET') {
@@ -20,16 +18,30 @@ export async function onRequest(context) {
   }
 
   try {
-    // 检查是否有登录 Token
+    // 检查登录态（兼容 HttpOnly Cookie 与 Bearer Token）
     let currentUser = null
-    const authHeader = request.headers.get('Authorization')
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7)
-      try {
-        currentUser = await validateSession(env, token)
-      } catch (e) {
-        console.warn('验证用户会话失败:', e)
+    try {
+      currentUser = await authenticateRequest(request, env)
+    } catch (e) {
+      console.warn('验证用户会话失败:', e)
+    }
+
+    // 读取分类元数据（若尚未迁移 categories 表则安全降级）
+    const privateGlobalCategories = new Set(['私密', '我的服务'])
+    const privateUserCategories = new Set()
+    try {
+      const catResult = await env.DB.prepare('SELECT name, user_id, is_public FROM categories').all()
+      for (const cat of catResult.results || []) {
+        if (cat.is_public === 0) {
+          if (cat.user_id === null || cat.user_id === undefined) {
+            privateGlobalCategories.add(cat.name)
+          } else if (currentUser && cat.user_id === currentUser.userId) {
+            privateUserCategories.add(cat.name)
+          }
+        }
       }
+    } catch {
+      // categories 表尚未创建时优雅降级
     }
 
     let rows = []
@@ -37,8 +49,8 @@ export async function onRequest(context) {
     if (currentUser) {
       // 1. 已登录用户：
       // - 查询公共底座（排除“私密”和“我的服务”，因为它们是严格私有的个人库）
-      // - 查询当前登录用户自建的私有网站（包括其自建的“私密”卡片）
-      // - 兼容历史未绑定 user_id 的旧私密卡片：仅首个用户/管理员可见，新注册用户不可见
+      // - 查询当前登录用户自建的私有网站
+      // - 兼容历史未绑定 user_id 的全局私密卡片（仅首位用户/管理员可见，新注册用户不可见）
       // - 应用用户的个性化自定义覆盖 (user_website_overrides)
       try {
         const stmt = env.DB.prepare(`
@@ -60,7 +72,7 @@ export async function onRequest(context) {
           WHERE (
             (w.is_public = 1 AND w.category NOT IN ('私密', '我的服务'))
             OR w.user_id = ?
-            OR (w.user_id IS NULL AND w.category IN ('私密', '我的服务') AND ? = (SELECT id FROM users ORDER BY id ASC LIMIT 1))
+            OR (w.user_id IS NULL AND w.is_public = 0 AND ? = (SELECT id FROM users ORDER BY id ASC LIMIT 1))
           )
             AND COALESCE(o.is_hidden, 0) = 0
           ORDER BY category, name
@@ -75,11 +87,11 @@ export async function onRequest(context) {
         rows = fallback.results || []
       }
     } else {
-      // 2. 未登录访客：只读取公共底座网站，严格排除私密卡片
+      // 2. 未登录访客：只读取明确标记为 is_public = 1 的公共底座网站，严格排除私密卡片
       try {
         const stmt = env.DB.prepare(`
           SELECT * FROM websites
-          WHERE (is_public = 1 OR user_id IS NULL)
+          WHERE is_public = 1
             AND category NOT IN ('私密', '我的服务')
           ORDER BY category, name
         `)
@@ -89,6 +101,8 @@ export async function onRequest(context) {
         const fallback = await env.DB.prepare("SELECT * FROM websites WHERE category NOT IN ('私密', '我的服务') ORDER BY category, name").all()
         rows = fallback.results || []
       }
+      // 二次过滤：隐藏被设为私密的自定义分类及其下的书签
+      rows = rows.filter(row => !privateGlobalCategories.has(row.category || '默认'))
     }
 
     // 按分类组织数据
@@ -96,15 +110,19 @@ export async function onRequest(context) {
 
     rows.forEach(row => {
       const categoryName = row.category || '默认'
+      const isCatPublic = !privateGlobalCategories.has(categoryName) && !privateUserCategories.has(categoryName)
+
       if (!categorized[categoryName]) {
         categorized[categoryName] = {
           category: categoryName,
+          isPublic: isCatPublic,
           items: []
         }
       }
 
       // 过滤掉占位符网站，仅仅让它维持分类的存在
       if (row.name !== '__placeholder__' && row.url !== '__placeholder__') {
+        const rowIsPublic = row.is_public !== 0 && isCatPublic
         categorized[categoryName].items.push({
           id: row.id,
           name: row.name,
@@ -113,6 +131,7 @@ export async function onRequest(context) {
           iconUrl: row.icon_url || '',
           lanUrl: row.lan_url || null,
           darkIcon: row.dark_icon === 1,
+          isPublic: rowIsPublic,
           isMine: row.is_mine === 1 || (currentUser && row.user_id === currentUser.userId)
         })
       }
@@ -122,6 +141,7 @@ export async function onRequest(context) {
     if (currentUser && !categorized['私密']) {
       categorized['私密'] = {
         category: '私密',
+        isPublic: false,
         items: []
       }
     }
@@ -138,17 +158,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Pragma': 'no-cache',
-      'Expires': '0'
-    }
-  })
 }

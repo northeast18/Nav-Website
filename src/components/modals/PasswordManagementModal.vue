@@ -520,6 +520,7 @@ const submitAdminPassword = async () => {
   try {
     const res = await fetch('/api/auth/change-admin-password', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         oldPassword: adminForm.oldPassword,
@@ -564,6 +565,7 @@ const submitPrivatePassword = async () => {
       }
       const res = await fetch('/api/private/change-password', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
         body: JSON.stringify({
           oldPassword: privateForm.oldPassword,
@@ -585,6 +587,7 @@ const submitPrivatePassword = async () => {
       // 未登录访客/站长：修改全局隐私密码
       const res = await fetch('/api/auth/change-private-password', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           adminPassword: privateForm.adminPassword,
@@ -622,12 +625,14 @@ const submitAccountPassword = async () => {
 
   loading.value = true
   try {
+    const headers = { 'Content-Type': 'application/json' }
+    if (props.userToken) {
+      headers['Authorization'] = `Bearer ${props.userToken}`
+    }
     const res = await fetch('/api/auth/change-password', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${props.userToken}`
-      },
+      credentials: 'same-origin',
+      headers,
       body: JSON.stringify({
         oldPassword: accountForm.oldPassword,
         newPassword: accountForm.newPassword

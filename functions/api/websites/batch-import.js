@@ -1,33 +1,47 @@
-// 批量导入网站
+import {
+  authorizeWriteRequest,
+  isSafeHttpUrl,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
+
+const MAX_BATCH_IMPORT = 500
 
 // 自动获取图标 URL
 function getAutoIconUrl(url) {
   if (!url) return ''
   try {
-    const hostname = new URL(url.startsWith('http') ? url : 'https://' + url).hostname.replace(/^www\./, '')
+    const hostname = new URL(url).hostname.replace(/^www\./, '')
     return hostname ? `/api/icon?domain=${hostname}` : ''
   } catch (e) {
     return ''
   }
 }
+
 // 批量导入网站
 export async function onRequest(context) {
   const { request, env } = context
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
+
+  // 鉴权检查（必须登录或提供管理员密码）
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: true,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
+  }
+
+  const { isAdmin, currentUser } = auth
 
   // 验证数据
   const data = await request.json()
@@ -38,6 +52,10 @@ export async function onRequest(context) {
 
   if (data.websites.length === 0) {
     return jsonResponse({ error: '网站列表不能为空' }, 400)
+  }
+
+  if (data.websites.length > MAX_BATCH_IMPORT) {
+    return jsonResponse({ error: `单次最多导入 ${MAX_BATCH_IMPORT} 个网站` }, 400)
   }
 
   try {
@@ -51,11 +69,28 @@ export async function onRequest(context) {
       const name = (website.name || '').trim()
       const url = (website.url || '').trim()
       const category = (website.category || '').trim()
+      const lanUrl = (website.lanUrl || '').trim()
 
       if (!name || !url || !category) {
         errors.push({
           name: website.name || 'Unknown',
           error: '缺少必填字段 (name, url, category)'
+        })
+        continue
+      }
+
+      if (!isSafeHttpUrl(url)) {
+        errors.push({
+          name,
+          error: '网站链接不合法，仅支持 http:// 或 https://'
+        })
+        continue
+      }
+
+      if (lanUrl && !isSafeHttpUrl(lanUrl)) {
+        errors.push({
+          name,
+          error: '内网链接不合法，仅支持 http:// 或 https://'
         })
         continue
       }
@@ -73,10 +108,12 @@ export async function onRequest(context) {
         ...website,
         name,
         url,
+        lanUrl,
         category
       })
     }
 
+    // 按当前用户权限作用域进行查重，防止探测他人私有网址
     const existingUrls = new Set()
     const urlList = normalized.map(item => item.url)
     const checkChunkSize = 100
@@ -84,9 +121,13 @@ export async function onRequest(context) {
     for (let i = 0; i < urlList.length; i += checkChunkSize) {
       const chunk = urlList.slice(i, i + checkChunkSize)
       const placeholders = chunk.map(() => '?').join(',')
-      const result = await env.DB.prepare(
-        `SELECT url FROM websites WHERE url IN (${placeholders})`
-      ).bind(...chunk).all()
+      const result = isAdmin
+        ? await env.DB.prepare(
+            `SELECT url FROM websites WHERE user_id IS NULL AND url IN (${placeholders})`
+          ).bind(...chunk).all()
+        : await env.DB.prepare(
+            `SELECT url FROM websites WHERE (user_id = ? OR is_public = 1) AND url IN (${placeholders})`
+          ).bind(currentUser.id, ...chunk).all()
       const rows = result.results || []
       rows.forEach(row => existingUrls.add(row.url))
     }
@@ -103,32 +144,43 @@ export async function onRequest(context) {
       toInsert.push(website)
     }
 
+    const defaultIsPublic = isAdmin ? (data.isPublic === false ? 0 : 1) : 0
+    const targetUserId = currentUser ? currentUser.id : null
+
     if (toInsert.length > 0) {
       const insertStmt = env.DB.prepare(`
-        INSERT INTO websites (name, url, category, desc, icon_url, lan_url, dark_icon)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO websites (user_id, is_public, name, url, category, desc, icon_url, lan_url, dark_icon)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       const batchSize = 50
 
       for (let i = 0; i < toInsert.length; i += batchSize) {
         const batch = toInsert.slice(i, i + batchSize)
-        const statements = batch.map(website => insertStmt.bind(
-          website.name,
-          website.url,
-          website.category,
-          website.desc || '',
-          website.iconUrl || getAutoIconUrl(website.url) || '',
-          website.lanUrl || '',
-          website.darkIcon ? 1 : 0
-        ))
+        const statements = batch.map(website => {
+          const itemPublic = (website.category === '私密' || website.category === '我的服务') ? 0 : defaultIsPublic
+          return insertStmt.bind(
+            targetUserId,
+            itemPublic,
+            website.name,
+            website.url,
+            website.category,
+            website.desc || '',
+            website.iconUrl || getAutoIconUrl(website.url) || '',
+            website.lanUrl || '',
+            website.darkIcon ? 1 : 0
+          )
+        })
 
         try {
           await env.DB.batch(statements)
           imported += batch.length
         } catch (error) {
           for (const website of batch) {
+            const itemPublic = (website.category === '私密' || website.category === '我的服务') ? 0 : defaultIsPublic
             try {
               await insertStmt.bind(
+                targetUserId,
+                itemPublic,
                 website.name,
                 website.url,
                 website.category,
@@ -165,14 +217,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

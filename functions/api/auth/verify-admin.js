@@ -11,7 +11,8 @@ import {
   checkRateLimit,
   recordFailedAttempt,
   clearFailedAttempts,
-  getAdminPassword
+  getAdminPassword,
+  timingSafeEqual
 } from '../_middleware.js'
 
 export async function onRequest(context) {
@@ -45,7 +46,7 @@ export async function onRequest(context) {
       return jsonResponse({ error: '服务器配置错误：管理员密码未设置' }, 500)
     }
 
-    if (password !== correctAdminPassword) {
+    if (!timingSafeEqual(password, correctAdminPassword)) {
       await recordFailedAttempt(env, clientIp, 'admin')
       return jsonResponse({ error: '管理员密码错误' }, 401)
     }

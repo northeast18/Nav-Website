@@ -1,10 +1,7 @@
 import {
-  getClientIp,
-  checkRateLimit,
-  recordFailedAttempt,
-  clearFailedAttempts,
-  getAdminPassword,
-  authenticateRequest
+  authorizeWriteRequest,
+  jsonResponse,
+  corsOptionsResponse
 } from '../_middleware.js'
 
 // 删除网站（支持管理员删除公共底座 / 用户删除私有卡片或在自己账户中隐藏公共卡片）
@@ -13,45 +10,24 @@ export async function onRequest(context) {
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['DELETE', 'OPTIONS'])
   }
 
   if (request.method !== 'DELETE') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 鉴权检查 (兼容 Admin 密码和 User Token)
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '需要登录或提供管理员密码' }, 401)
+  // 统一写操作鉴权（包含限流、常量时间密码校验、Cookie/Bearer 会话）
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: true,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
   }
 
-  const token = authHeader.replace('Bearer ', '')
-  const clientIp = getClientIp(request)
-
-  let isAdmin = false
-  let currentUser = null
-
-  const correctAdminPassword = await getAdminPassword(env)
-  if (token === correctAdminPassword) {
-    isAdmin = true
-  } else {
-    currentUser = await authenticateRequest(request, env)
-  }
-
-  if (!isAdmin && !currentUser) {
-    await recordFailedAttempt(env, clientIp, 'admin')
-    return jsonResponse({ error: '未授权：会话已过期或管理员密码错误' }, 401)
-  }
-
-  // 鉴权成功，清除失败记录
-  await clearFailedAttempts(env, clientIp, 'admin')
+  const { isAdmin, currentUser } = auth
 
   // 验证数据
   const data = await request.json()
@@ -62,7 +38,7 @@ export async function onRequest(context) {
 
   try {
     // 检查网站是否存在
-    const existing = await env.DB.prepare('SELECT id, name, user_id, is_public FROM websites WHERE id = ?')
+    const existing = await env.DB.prepare('SELECT id, name, category, user_id, is_public FROM websites WHERE id = ?')
       .bind(data.id)
       .first()
 
@@ -82,7 +58,7 @@ export async function onRequest(context) {
       })
     }
 
-    // 2. 个人用户操作（无需二次管理员密码）
+    // 2. 个人用户操作
     const isUserOwnCard = currentUser && existing.user_id === currentUser.id
 
     if (isUserOwnCard) {
@@ -96,6 +72,11 @@ export async function onRequest(context) {
         message: `私有网站 "${websiteName}" 已删除`
       })
     } else {
+      // 防 IDOR 与信息泄露：非本人卡片必须是公开公共底座卡片，否则统一返回 404
+      if (existing.is_public !== 1 || existing.category === '私密' || existing.category === '我的服务') {
+        return jsonResponse({ error: '网站不存在' }, 404)
+      }
+
       // 2.2 公共网站：在当前用户账号下标记为隐藏 (is_hidden = 1)，绝不影响公共底座和其他账号
       try {
         await env.DB.prepare(`
@@ -123,14 +104,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

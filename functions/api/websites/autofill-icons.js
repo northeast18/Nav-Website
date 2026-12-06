@@ -8,8 +8,8 @@
  */
 
 import {
-  authenticateRequest,
-  unauthorizedResponse,
+  authorizeWriteRequest,
+  isBlockedHost,
   jsonResponse,
   corsOptionsResponse
 } from '../_middleware.js'
@@ -31,7 +31,7 @@ function extractHostname(input) {
 async function getAutoIconUrl(url, env) {
   try {
     const hostname = extractHostname(url)
-    if (!hostname) return ''
+    if (!hostname || isBlockedHost(hostname)) return ''
 
     const r2Key = `icons/${hostname}.png`
 
@@ -99,19 +99,19 @@ export async function onRequest(context) {
   }
 
   try {
-    // 验证会话（可选，如果不传则跳过验证）
-    let user = null
-    const authHeader = request.headers.get('Authorization')
-    if (authHeader) {
-      user = await authenticateRequest(request, env)
-      if (!user) {
-        return unauthorizedResponse('需要登录')
-      }
+    // 强制鉴权（必须登录或提供管理员密码，防止未授权泄露私密站点或滥用抓取）
+    const auth = await authorizeWriteRequest(request, env, {
+      allowUser: true,
+      allowAdmin: true,
+      rateLimitAction: 'admin'
+    })
+    if (!auth.authorized) {
+      return auth.response
     }
 
     if (request.method === 'POST') {
-      // 批量填充模式：为缺少图标或需要修复的网站填充图标
-      return await handleBatchAutoFill(request, env)
+      // 批量填充模式：按权限作用域为网站填充图标
+      return await handleBatchAutoFill(request, env, auth)
     } else if (request.method === 'GET') {
       // 单个获取模式：根据 URL 获取图标
       return await handleSingleIcon(request, env)
@@ -129,22 +129,31 @@ export async function onRequest(context) {
 }
 
 // 批量自动填充
-async function handleBatchAutoFill(request, env) {
+async function handleBatchAutoFill(request, env, auth) {
   const data = await request.json().catch(() => ({}))
 
-  const limit = data.limit || 150
+  const limit = Math.min(Math.max(parseInt(data.limit, 10) || 150, 1), 300)
   const dryRun = data.dryRun || false
+  const { isAdmin, currentUser } = auth
 
-  // 查询缺少图标或使用了境外易被阻断的第三方图标链接的网站
-  const result = await env.DB.prepare(`
-    SELECT id, url, name, icon_url FROM websites 
-    WHERE icon_url IS NULL 
-       OR icon_url = '' 
-       OR icon_url LIKE '%google.com/s2/favicons%' 
+  const iconCondition = `(icon_url IS NULL
+       OR icon_url = ''
+       OR icon_url LIKE '%google.com/s2/favicons%'
        OR icon_url LIKE '%favicon.im%'
-       OR icon_url LIKE '%api.iowen.cn%'
-    LIMIT ?
-  `).bind(limit).all()
+       OR icon_url LIKE '%api.iowen.cn%')`
+
+  // 按角色作用域查询，防止普通用户越权读取或修改全库私密卡片
+  const result = isAdmin
+    ? await env.DB.prepare(`
+        SELECT id, url, name, icon_url FROM websites
+        WHERE ${iconCondition}
+        LIMIT ?
+      `).bind(limit).all()
+    : await env.DB.prepare(`
+        SELECT id, url, name, icon_url FROM websites
+        WHERE user_id = ? AND ${iconCondition}
+        LIMIT ?
+      `).bind(currentUser.id, limit).all()
 
   const websites = result.results || []
 
@@ -179,10 +188,17 @@ async function handleBatchAutoFill(request, env) {
     try {
       const iconUrl = await getAutoIconUrl(website.url, env)
       if (iconUrl) {
-        await env.DB.prepare(`
-          UPDATE websites SET icon_url = ?, updated_at = CURRENT_TIMESTAMP 
-          WHERE id = ?
-        `).bind(iconUrl, website.id).run()
+        if (isAdmin) {
+          await env.DB.prepare(`
+            UPDATE websites SET icon_url = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).bind(iconUrl, website.id).run()
+        } else {
+          await env.DB.prepare(`
+            UPDATE websites SET icon_url = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND user_id = ?
+          `).bind(iconUrl, website.id, currentUser.id).run()
+        }
         updated++
       }
     } catch (err) {

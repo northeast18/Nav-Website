@@ -1,10 +1,7 @@
 import {
-  getClientIp,
-  checkRateLimit,
-  recordFailedAttempt,
-  clearFailedAttempts,
-  getAdminPassword,
-  authenticateRequest
+  authorizeWriteRequest,
+  jsonResponse,
+  corsOptionsResponse
 } from '../_middleware.js'
 
 // 删除分类（已登录用户免密删除个人分类，管理员删除全局公共分类）
@@ -13,44 +10,23 @@ export async function onRequest(context) {
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['DELETE', 'OPTIONS'])
   }
 
   if (request.method !== 'DELETE') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 鉴权检查 (兼容 Admin 密码和 User Token)
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '需要登录或提供管理员密码' }, 401)
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: true,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
   }
 
-  const token = authHeader.replace('Bearer ', '')
-  const clientIp = getClientIp(request)
-
-  let isAdmin = false
-  let currentUser = null
-
-  const correctPassword = await getAdminPassword(env)
-  if (token === correctPassword) {
-    isAdmin = true
-  } else {
-    currentUser = await authenticateRequest(request, env)
-  }
-
-  if (!isAdmin && !currentUser) {
-    await recordFailedAttempt(env, clientIp, 'admin')
-    return jsonResponse({ error: '未授权：会话已过期或管理员密码错误' }, 401)
-  }
-
-  await clearFailedAttempts(env, clientIp, 'admin')
+  const { isAdmin, currentUser } = auth
 
   try {
     const { name, moveTo } = await request.json()
@@ -79,6 +55,12 @@ export async function onRequest(context) {
         await env.DB.prepare('UPDATE websites SET category = ? WHERE category = ?').bind(moveTo, name).run()
       } else if (!moveTo) {
         await env.DB.prepare('DELETE FROM websites WHERE category = ?').bind(name).run()
+      }
+
+      try {
+        await env.DB.prepare('DELETE FROM categories WHERE name = ? AND user_id IS NULL').bind(name).run()
+      } catch {
+        // categories 表尚未迁移时忽略
       }
 
       return jsonResponse({
@@ -112,6 +94,12 @@ export async function onRequest(context) {
       ).bind(name, currentUser.id).run()
     }
 
+    try {
+      await env.DB.prepare('DELETE FROM categories WHERE name = ? AND user_id = ?').bind(name, currentUser.id).run()
+    } catch {
+      // categories 表尚未迁移时忽略
+    }
+
     return jsonResponse({
       success: true,
       message: moveTo ? `已将「${name}」下的网站移动到「${moveTo}」` : `已删除分类「${name}」`
@@ -124,14 +112,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

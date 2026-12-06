@@ -4,8 +4,7 @@
 // - 使用会话验证而不是直接使用 userId
 
 import {
-  validateSession,
-  extractTokenFromRequest,
+  authenticateRequest,
   jsonResponse,
   corsOptionsResponse
 } from '../_middleware.js'
@@ -18,13 +17,8 @@ export async function onRequest(context) {
     return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
-  // 验证会话
-  const token = extractTokenFromRequest(request)
-  if (!token) {
-    return jsonResponse({ error: '未授权，请提供有效的认证令牌' }, 401)
-  }
-
-  const user = await validateSession(env, token)
+  // 验证会话（兼容 HttpOnly Cookie 与 Bearer Token）
+  const user = await authenticateRequest(request, env)
   if (!user) {
     return jsonResponse({ error: '会话无效或已过期，请重新登录' }, 401)
   }

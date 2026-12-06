@@ -15,7 +15,42 @@
  * 5. 若全部失败，返回默认 SVG 地球占位符
  */
 
+import {
+  isBlockedHost,
+  isSafeHttpUrl,
+  authenticateRequest,
+  extractBearerToken,
+  getAdminPassword,
+  timingSafeEqual
+} from './_middleware.js'
+
 const DEFAULT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#6b7280" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>`
+const MAX_ICON_BYTES = 1024 * 1024 // 1MB
+
+function defaultIconResponse(maxAgeSeconds = 3600) {
+  return new Response(DEFAULT_SVG, {
+    status: 200,
+    headers: {
+      'Content-Type': 'image/svg+xml',
+      'Cache-Control': `public, max-age=${maxAgeSeconds}`,
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox"
+    }
+  })
+}
+
+async function isRequestAuthenticated(request, env) {
+  const bearerToken = extractBearerToken(request)
+  if (bearerToken) {
+    const adminPassword = await getAdminPassword(env)
+    if (adminPassword && timingSafeEqual(bearerToken, adminPassword)) {
+      return { isAdmin: true, user: null }
+    }
+  }
+  const user = await authenticateRequest(request, env)
+  return { isAdmin: false, user }
+}
 
 function parseTarget(domainParam, urlParam) {
   const rawInput = (urlParam || domainParam || '').trim()
@@ -67,7 +102,14 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 3500) {
  * 从目标站点 HTML 中提取 <link rel="icon|shortcut icon|apple-touch-icon"> 链接
  */
 async function discoverIconsFromHtml(origin) {
-  if (!origin) return []
+  if (!origin || !isSafeHttpUrl(origin)) return []
+  try {
+    const parsedOrigin = new URL(origin)
+    if (isBlockedHost(parsedOrigin.hostname)) return []
+  } catch {
+    return []
+  }
+
   const res = await fetchWithTimeout(
     origin,
     { headers: { 'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8' } },
@@ -105,6 +147,9 @@ async function discoverIconsFromHtml(origin) {
 
     try {
       const absoluteUrl = new URL(href, baseUrl).href
+      if (!isSafeHttpUrl(absoluteUrl)) continue
+      const iconHost = new URL(absoluteUrl).hostname
+      if (isBlockedHost(iconHost)) continue
       // 优先 SVG / PNG / apple-touch-icon
       const priority = rel.includes('apple-touch-icon')
         ? 2
@@ -125,6 +170,13 @@ function isLikelyHtml(buf) {
 }
 
 async function tryFetchImage(src) {
+  if (!isSafeHttpUrl(src)) return null
+  try {
+    if (isBlockedHost(new URL(src).hostname)) return null
+  } catch {
+    return null
+  }
+
   const res = await fetchWithTimeout(
     src,
     { headers: { 'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8' } },
@@ -140,7 +192,7 @@ async function tryFetchImage(src) {
   }
 
   const buf = await res.arrayBuffer()
-  if (!buf || buf.byteLength <= 40) return null
+  if (!buf || buf.byteLength <= 40 || buf.byteLength > MAX_ICON_BYTES) return null
   if (isLikelyHtml(buf)) return null
 
   let resolvedType = cType.split(';')[0].trim()
@@ -161,7 +213,7 @@ export async function onRequest(context) {
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
         'Access-Control-Max-Age': '86400'
       }
     })
@@ -172,21 +224,90 @@ export async function onRequest(context) {
   }
 
   const reqUrl = new URL(request.url)
+  const idParam = reqUrl.searchParams.get('id')
   const domainParam = reqUrl.searchParams.get('domain')
   const urlParam = reqUrl.searchParams.get('url')
   const refresh = reqUrl.searchParams.get('refresh') === '1'
 
-  const { hostname, origin, cacheKey } = parseTarget(domainParam, urlParam)
+  let authInfo = null
+  const getAuthInfo = async () => {
+    if (!authInfo) {
+      authInfo = await isRequestAuthenticated(request, env)
+    }
+    return authInfo
+  }
 
-  if (!hostname) {
-    return new Response(DEFAULT_SVG, {
-      status: 200,
-      headers: {
-        'Content-Type': 'image/svg+xml',
-        'Cache-Control': 'public, max-age=86400',
-        'Access-Control-Allow-Origin': '*'
+  // 刷新缓存必须已登录或拥有管理员权限，防止未授权缓存击穿
+  if (refresh) {
+    const auth = await getAuthInfo()
+    if (!auth.isAdmin && !auth.user) {
+      return new Response('Unauthorized', { status: 401 })
+    }
+  }
+
+  let resolvedDomain = domainParam
+  let resolvedUrl = urlParam
+
+  // 支持按书签 ID 获取图标：若为私密书签或挂在私密分类下，未授权访问统一返回与“ID 不存在”完全一致的兜底图标，防枚举探测
+  if (idParam !== null) {
+    const websiteId = parseInt(idParam, 10)
+    if (!Number.isInteger(websiteId) || websiteId <= 0 || !env.DB) {
+      return defaultIconResponse(3600)
+    }
+
+    let website = null
+    try {
+      website = await env.DB.prepare(
+        'SELECT id, url, category, user_id, is_public FROM websites WHERE id = ?'
+      ).bind(websiteId).first()
+    } catch {
+      return defaultIconResponse(3600)
+    }
+
+    if (!website) {
+      return defaultIconResponse(3600)
+    }
+
+    let isPrivateCategory = website.category === '私密' || website.category === '我的服务'
+    if (!isPrivateCategory) {
+      try {
+        const catMeta = await env.DB.prepare(
+          'SELECT is_public FROM categories WHERE name = ? AND is_public = 0 LIMIT 1'
+        ).bind(website.category).first()
+        if (catMeta) isPrivateCategory = true
+      } catch {
+        // categories 表尚未迁移时忽略
       }
-    })
+    }
+
+    const isPublicItem = website.is_public === 1 && !isPrivateCategory
+    if (!isPublicItem) {
+      const auth = await getAuthInfo()
+      let allowed = auth.isAdmin || (auth.user && website.user_id === auth.user.userId)
+      if (!allowed && auth.user && (website.user_id === null || website.user_id === undefined)) {
+        try {
+          const firstUser = await env.DB.prepare('SELECT id FROM users ORDER BY id ASC LIMIT 1').first()
+          if (firstUser && firstUser.id === auth.user.userId) {
+            allowed = true
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!allowed) {
+        return defaultIconResponse(3600)
+      }
+    }
+
+    resolvedDomain = null
+    resolvedUrl = website.url
+  }
+
+  const { hostname, origin, cacheKey } = parseTarget(resolvedDomain, resolvedUrl)
+
+  // SSRF 防护：拦截内网、回环、元数据及保留地址
+  if (!hostname || isBlockedHost(hostname)) {
+    return defaultIconResponse(3600)
   }
 
   // 1. 如果不是强制刷新，且已绑定 R2，优先从 R2 缓存读取
@@ -199,6 +320,11 @@ export async function onRequest(context) {
         headers.set('etag', cached.httpEtag)
         headers.set('Cache-Control', 'public, max-age=2592000, immutable') // 缓存30天
         headers.set('Access-Control-Allow-Origin', '*')
+        headers.set('X-Content-Type-Options', 'nosniff')
+        const cachedType = (headers.get('Content-Type') || '').toLowerCase()
+        if (cachedType.includes('svg')) {
+          headers.set('Content-Security-Policy', "default-src 'none'; sandbox")
+        }
         return new Response(cached.body, { headers })
       }
     } catch (e) {
@@ -243,23 +369,22 @@ export async function onRequest(context) {
       }
     }
 
+    const respHeaders = {
+      'Content-Type': fetched.contentType,
+      'Cache-Control': 'public, max-age=2592000, immutable',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff'
+    }
+    if (fetched.contentType.toLowerCase().includes('svg')) {
+      respHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    }
+
     return new Response(fetched.buffer, {
       status: 200,
-      headers: {
-        'Content-Type': fetched.contentType,
-        'Cache-Control': 'public, max-age=2592000, immutable',
-        'Access-Control-Allow-Origin': '*'
-      }
+      headers: respHeaders
     })
   }
 
   // 4. 全部失败，返回默认 SVG（仅短缓存 1 小时，便于后续恢复）
-  return new Response(DEFAULT_SVG, {
-    status: 200,
-    headers: {
-      'Content-Type': 'image/svg+xml',
-      'Cache-Control': 'public, max-age=3600',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
+  return defaultIconResponse(3600)
 }

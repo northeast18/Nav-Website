@@ -1,4 +1,8 @@
-import { getAdminPassword } from '../_middleware.js'
+import {
+  authorizeMaintenanceRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
 
 // 初始化示例数据到 D1 数据库
 export async function onRequest(context) {
@@ -6,29 +10,16 @@ export async function onRequest(context) {
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 验证管理员密码
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '需要管理员密码' }, 401)
-  }
-
-  const adminPassword = authHeader.replace('Bearer ', '')
-  const correctPassword = await getAdminPassword(env)
-  if (!correctPassword || adminPassword !== correctPassword) {
-    return jsonResponse({ error: '管理员密码错误' }, 401)
+  const auth = await authorizeMaintenanceRequest(request, env)
+  if (!auth.authorized) {
+    return auth.response
   }
 
   try {
@@ -94,14 +85,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

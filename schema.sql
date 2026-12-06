@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,  -- 用户名（唯一）
   password_hash TEXT NOT NULL,    -- 密码哈希（PBKDF2 格式：saltHex:hashHex）
+  private_password_hash TEXT,     -- 个人专属私密空间密码哈希（PBKDF2）
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -84,4 +85,20 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 -- 创建 rate_limits 表的相关索引
 CREATE INDEX IF NOT EXISTS idx_rate_limits_ip_action ON rate_limits(ip_address, action);
 CREATE INDEX IF NOT EXISTS idx_rate_limits_locked_until ON rate_limits(locked_until);
+
+-- 创建分类元数据表（支持任意分类设为仅登录可见的私密分类）
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  user_id INTEGER,              -- NULL 表示全局分类，非 NULL 表示用户私有分类
+  is_public INTEGER DEFAULT 1,  -- 1: 公共可见, 0: 仅登录可见（私密分类）
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_categories_name ON categories(name);
+CREATE INDEX IF NOT EXISTS idx_categories_is_public ON categories(is_public);
+CREATE INDEX IF NOT EXISTS idx_categories_user_id ON categories(user_id);
+
 

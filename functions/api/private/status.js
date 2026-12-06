@@ -3,7 +3,7 @@
  */
 
 import {
-  validateSession,
+  authenticateRequest,
   jsonResponse,
   corsOptionsResponse
 } from '../_middleware.js'
@@ -26,13 +26,7 @@ export async function onRequest(context) {
     // ignore
   }
 
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ isLoggedIn: false, hasPassword: true })
-  }
-
-  const token = authHeader.substring(7)
-  const session = await validateSession(env, token)
+  const session = await authenticateRequest(request, env)
 
   if (!session) {
     return jsonResponse({ isLoggedIn: false, hasPassword: true })

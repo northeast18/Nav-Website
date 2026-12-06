@@ -1,34 +1,40 @@
-import { getAdminPassword } from '../_middleware.js'
+import {
+  authorizeWriteRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
 
-// 上传图片到 R2 (兼容 PicList 命名格式)
+const ALLOWED_MIME_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/x-icon': 'ico',
+  'image/vnd.microsoft.icon': 'ico',
+  'image/avif': 'avif'
+}
+
+// 上传图片到 R2 (兼容 PicList 命名格式，严格 MIME 白名单禁止 SVG)
 export async function onRequest(context) {
   const { request, env } = context
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 验证管理员密码
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '需要管理员密码' }, 401)
-  }
-
-  const adminPassword = authHeader.replace('Bearer ', '')
-  const correctPassword = await getAdminPassword(env)
-  if (!correctPassword || adminPassword !== correctPassword) {
-    return jsonResponse({ error: '管理员密码错误' }, 401)
+  // 仅允许管理员上传图片（含限流与常量时间校验）
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: false,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
   }
 
   try {
@@ -39,9 +45,13 @@ export async function onRequest(context) {
       return jsonResponse({ error: '未找到文件' }, 400)
     }
 
-    // 验证文件类型
-    if (!file.type.startsWith('image/')) {
-      return jsonResponse({ error: '只能上传图片文件' }, 400)
+    // 严格 MIME 白名单校验（禁止 image/svg+xml 以防存储型 XSS）
+    const mimeType = String(file.type || '').split(';')[0].trim().toLowerCase()
+    const ext = ALLOWED_MIME_EXT[mimeType]
+    if (!ext) {
+      return jsonResponse({
+        error: '不支持的图片格式，仅允许 PNG、JPG、WEBP、GIF、ICO、AVIF'
+      }, 400)
     }
 
     // 验证文件大小 (限制 2MB)
@@ -49,41 +59,26 @@ export async function onRequest(context) {
       return jsonResponse({ error: '图片大小不能超过 2MB' }, 400)
     }
 
-    // 读取文件内容以计算 MD5
     const arrayBuffer = await file.arrayBuffer()
-    
-    // 计算 MD5
-    // 注意：Cloudflare Workers 环境支持 crypto.subtle.digest('MD5', ...)
     const hashBuffer = await crypto.subtle.digest('MD5', arrayBuffer)
     const hashArray = Array.from(new Uint8Array(hashBuffer))
     const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('')
 
-    // 生成时间路径 {year}/{month}
     const date = new Date()
     const year = date.getFullYear()
     const month = String(date.getMonth() + 1).padStart(2, '0')
-
-    // 获取扩展名
-    const originalName = file.name || 'image.png'
-    const ext = originalName.split('.').pop().toLowerCase()
-
-    // 组合最终 Key: {year}/{month}/{md5}.{extName}
     const key = `${year}/${month}/${hashHex}.${ext}`
 
-    // 上传到 R2
-    // 注意：这里我们使用 arrayBuffer 而不是 file.stream()，因为上面已经读取过了
     await env.NAV_IMAGES.put(key, arrayBuffer, {
       httpMetadata: {
-        contentType: file.type,
+        contentType: mimeType
       },
       customMetadata: {
-        originalName: originalName,
+        originalName: file.name || `image.${ext}`,
         uploadedBy: 'Nav-Website'
       }
     })
 
-    // 返回访问 URL
-    // 前端显示的路径 /api/img/2024/05/abc...def.png
     const url = `/api/img/${key}`
 
     return jsonResponse({
@@ -99,14 +94,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

@@ -18,7 +18,8 @@ import {
   getClientIp,
   checkRateLimit,
   recordFailedAttempt,
-  clearFailedAttempts
+  clearFailedAttempts,
+  buildSessionCookie
 } from '../_middleware.js'
 
 export async function onRequest(context) {
@@ -112,6 +113,8 @@ export async function onRequest(context) {
       userId: user.id,
       username: user.username,
       passwordUpgraded: passwordUpgraded
+    }, 200, {
+      'Set-Cookie': buildSessionCookie(token, 30 * 86400, request)
     })
 
   } catch (error) {

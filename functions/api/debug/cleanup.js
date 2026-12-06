@@ -1,20 +1,25 @@
-// 清理重复数据 - 保留每个 URL 的第一条记录
+import {
+  authorizeMaintenanceRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from '../_middleware.js'
+
+// 清理重复数据 - 按用户作用域保留每个 URL 的第一条记录（强制运维鉴权）
 export async function onRequest(context) {
   const { request, env } = context
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
-      }
-    })
+    return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
+  }
+
+  const auth = await authorizeMaintenanceRequest(request, env)
+  if (!auth.authorized) {
+    return auth.response
   }
 
   try {
@@ -27,17 +32,16 @@ export async function onRequest(context) {
 
     const beforeCount = result.results.length
 
-    // 找出重复的 URL，保留 ID 最小的
+    // 按 user_id 作用域去重（防止跨用户误删相同 URL 的书签），保留 ID 最小的
     const urlMap = new Map()
     const idsToDelete = []
 
     result.results.forEach(row => {
-      if (urlMap.has(row.url)) {
-        // 已经有这个 URL 了，标记删除当前的
+      const scopeKey = `${row.user_id ?? 'public'}::${row.url}`
+      if (urlMap.has(scopeKey)) {
         idsToDelete.push(row.id)
       } else {
-        // 第一次遇到这个 URL，保留
-        urlMap.set(row.url, row.id)
+        urlMap.set(scopeKey, row.id)
       }
     })
 
@@ -66,14 +70,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

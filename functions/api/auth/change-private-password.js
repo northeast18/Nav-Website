@@ -11,7 +11,9 @@ import {
   getClientIp,
   checkRateLimit,
   recordFailedAttempt,
-  clearFailedAttempts
+  clearFailedAttempts,
+  getAdminPassword,
+  timingSafeEqual
 } from '../_middleware.js'
 
 export async function onRequest(context) {
@@ -49,20 +51,14 @@ export async function onRequest(context) {
     }
 
     // 获取当前管理员密码（优先从 KV 读取，否则用环境变量）
-    let currentAdminPassword = null
-    if (env.NAV_KV) {
-      currentAdminPassword = await env.NAV_KV.get('admin_password')
-    }
-    if (!currentAdminPassword) {
-      currentAdminPassword = env.ADMIN_PASSWORD
-    }
+    const currentAdminPassword = await getAdminPassword(env)
 
     if (!currentAdminPassword) {
       return jsonResponse({ error: '服务器配置错误：管理员密码未设置' }, 500)
     }
 
-    // 验证管理员密码
-    if (adminPassword !== currentAdminPassword) {
+    // 验证管理员密码（常量时间比较）
+    if (!timingSafeEqual(adminPassword, currentAdminPassword)) {
       await recordFailedAttempt(env, clientIp, 'admin')
       return jsonResponse({ error: '管理员密码错误' }, 401)
     }

@@ -1,21 +1,16 @@
 /**
- * 添加新网站到 D1 数据库（多租户支持）
+ * 添加新网站到 D1 数据库（多租户与细粒度私密支持）
  *
  * 逻辑：
  * - 用户登录添加：绑定到该用户的私有库 (user_id = user.id, is_public = 0)，仅自己可见
- * - 管理员添加：添加到全站公共底座 (user_id = NULL, is_public = 1)，所有用户可见
+ * - 管理员添加：默认添加到全站公共底座 (user_id = NULL, is_public = 1)，支持显式设为私密 (is_public = 0)
  */
 
 import {
-  authenticateRequest,
-  unauthorizedResponse,
+  authorizeWriteRequest,
+  isSafeHttpUrl,
   jsonResponse,
-  corsOptionsResponse,
-  getClientIp,
-  checkRateLimit,
-  recordFailedAttempt,
-  clearFailedAttempts,
-  getAdminPassword
+  corsOptionsResponse
 } from '../_middleware.js'
 
 export async function onRequest(context) {
@@ -30,37 +25,17 @@ export async function onRequest(context) {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 检查频率限制 (防止暴力破解)
-  const clientIp = getClientIp(request)
-  const isLocked = await checkRateLimit(env, clientIp, 'admin')
-  if (isLocked) {
-    return jsonResponse({
-      error: '尝试次数过多，请15分钟后再试',
-      locked: true
-    }, 429)
+  // 统一写操作鉴权（含频率限制，且防止未配置 ADMIN_PASSWORD 时 null === null 绕过）
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: true,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
   }
 
-  // 鉴权检查 (兼容 Admin 密码和 User Token)
-  const authHeader = request.headers.get('Authorization')
-  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7) : null
-
-  let isAdmin = false
-  let currentUser = null
-
-  const correctAdminPassword = await getAdminPassword(env)
-  if (token === correctAdminPassword) {
-    isAdmin = true
-  } else if (token) {
-    currentUser = await authenticateRequest(request, env)
-  }
-
-  if (!isAdmin && !currentUser) {
-    await recordFailedAttempt(env, clientIp, 'admin')
-    return unauthorizedResponse('您需要提供正确的管理员密码或登录账号后才能添加网站')
-  }
-
-  // 鉴权成功，清除失败记录
-  await clearFailedAttempts(env, clientIp, 'admin')
+  const { isAdmin, currentUser } = auth
 
   // 验证数据
   const data = await request.json()
@@ -69,11 +44,28 @@ export async function onRequest(context) {
     return jsonResponse({ error: '缺少必填字段: name, url, category' }, 400)
   }
 
+  if (!isSafeHttpUrl(data.url)) {
+    return jsonResponse({ error: '网站链接必须为合法的 http:// 或 https:// 地址' }, 400)
+  }
+
+  if (data.lanUrl && !isSafeHttpUrl(data.lanUrl)) {
+    return jsonResponse({ error: '内网链接必须为合法的 http:// 或 https:// 地址' }, 400)
+  }
+
+  if (
+    data.iconUrl &&
+    !data.iconUrl.startsWith('/') &&
+    !data.iconUrl.startsWith('text:') &&
+    !isSafeHttpUrl(data.iconUrl)
+  ) {
+    return jsonResponse({ error: '图标链接格式不安全或不受支持' }, 400)
+  }
+
   // 图标补全
   let iconUrl = data.iconUrl || ''
   if (!iconUrl && data.url) {
     try {
-      const hostname = new URL(data.url.startsWith('http') ? data.url : 'https://' + data.url).hostname.replace(/^www\./, '')
+      const hostname = new URL(data.url.trim()).hostname.replace(/^www\./, '')
       if (hostname) {
         iconUrl = `/api/icon?domain=${hostname}`
       }
@@ -82,14 +74,28 @@ export async function onRequest(context) {
     }
   }
 
-  // 租户归属设定：已登录用户添加为私有网站(is_public=0)，管理员添加为公共底座网站(is_public=1)
+  // 租户归属设定：已登录用户添加为私有网站(is_public=0)，管理员默认为公共底座(支持显式设为私密)
   let targetUserId = currentUser ? currentUser.id : null
-  let isPublic = isAdmin ? 1 : 0
+  let isPublic = isAdmin ? (data.isPublic === undefined ? 1 : (data.isPublic ? 1 : 0)) : 0
 
-  // 私密或我的服务分类属于个人专属，永远不能作为全局公共底座 (is_public=0)
-  if (data.category === '私密' || data.category === '我的服务') {
+  // 检查目标分类是否被设为私密分类
+  let isPrivateCategory = data.category === '私密' || data.category === '我的服务'
+  if (!isPrivateCategory) {
+    try {
+      const catMeta = await env.DB.prepare(
+        'SELECT is_public FROM categories WHERE name = ? AND user_id IS NULL LIMIT 1'
+      ).bind(data.category).first()
+      if (catMeta && catMeta.is_public === 0) {
+        isPrivateCategory = true
+      }
+    } catch {
+      // categories 表尚未迁移时忽略
+    }
+  }
+
+  if (isPrivateCategory) {
     isPublic = 0
-    if (!targetUserId) {
+    if ((data.category === '私密' || data.category === '我的服务') && !targetUserId) {
       try {
         const firstUser = await env.DB.prepare('SELECT id FROM users ORDER BY id ASC LIMIT 1').first()
         if (firstUser) targetUserId = firstUser.id
@@ -109,11 +115,11 @@ export async function onRequest(context) {
         targetUserId,
         isPublic,
         data.name,
-        data.url,
+        data.url.trim(),
         data.category,
         data.desc || '',
         iconUrl,
-        data.lanUrl || '',
+        data.lanUrl ? data.lanUrl.trim() : '',
         data.darkIcon ? 1 : 0
       ).run()
     } catch (schemaErr) {
@@ -124,11 +130,11 @@ export async function onRequest(context) {
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).bind(
         data.name,
-        data.url,
+        data.url.trim(),
         data.category,
         data.desc || '',
         iconUrl,
-        data.lanUrl || '',
+        data.lanUrl ? data.lanUrl.trim() : '',
         data.darkIcon ? 1 : 0
       ).run()
     }
@@ -140,7 +146,7 @@ export async function onRequest(context) {
       id: lastId,
       isPublic: isPublic === 1,
       message: isAdmin
-        ? `公共网站 "${data.name}" 已添加到「${data.category}」`
+        ? (isPublic === 1 ? `公共网站 "${data.name}" 已添加到「${data.category}」` : `私密网站 "${data.name}" 已添加到「${data.category}」（仅登录可见）`)
         : `私有网站 "${data.name}" 已添加到您的个人「${data.category}」分类`
     })
 

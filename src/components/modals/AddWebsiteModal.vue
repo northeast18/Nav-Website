@@ -88,6 +88,25 @@
         <input v-model="form.lanUrl" type="url" class="glass-input" placeholder="（可选）">
       </div>
 
+      <!-- 细粒度私密开关 -->
+      <div class="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-gray-900/40 border border-black/5 dark:border-white/5">
+        <div class="flex items-center gap-2">
+          <input
+            v-model="isPrivateLink"
+            type="checkbox"
+            id="addPrivateLink"
+            :disabled="!isAdminMode"
+            class="w-4 h-4 rounded border-gray-300 dark:border-white/10 bg-white dark:bg-gray-900/50 text-amber-500 focus:ring-amber-500/50 disabled:opacity-60"
+          >
+          <label for="addPrivateLink" class="text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+            仅登录可见（私密链接）
+          </label>
+        </div>
+        <span class="text-xs text-gray-400">
+          {{ isAdminMode ? (isPrivateLink ? '访客不可见' : '全站公开') : '个人私有默认保护' }}
+        </span>
+      </div>
+
       <!-- 图标设置选项 -->
       <div class="border-t border-black/5 dark:border-white/5 pt-4 space-y-4">
         <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">图标配置</label>
@@ -254,6 +273,8 @@ const props = defineProps({
   loading: Boolean,
   error: String,
   initialCategory: String,
+  isAdminMode: Boolean,
+  isLoggedIn: Boolean,
   categories: {
     type: Array,
     default: () => []
@@ -269,7 +290,17 @@ const form = reactive({
   category: '',
   iconUrl: '',
   lanUrl: '',
-  darkIcon: false
+  darkIcon: false,
+  isPublic: true
+})
+
+const isPrivateLink = computed({
+  get: () => (props.isAdminMode ? !form.isPublic : true),
+  set: (val) => {
+    if (props.isAdminMode) {
+      form.isPublic = !val
+    }
+  }
 })
 
 const iconFetching = ref(false)
@@ -316,7 +347,10 @@ const applyPreset = (preset) => {
 }
 
 const handleSubmit = () => {
-  const submitData = { ...form }
+  const submitData = {
+    ...form,
+    isPublic: props.isAdminMode ? form.isPublic : false
+  }
   if (iconType.value === 'text') {
     submitData.iconUrl = buildTextIconString({
       text: textIconForm.text.trim() || form.name.slice(0, 2).toUpperCase(),
@@ -384,6 +418,7 @@ watch(() => props.show, (newVal) => {
     form.iconUrl = ''
     form.lanUrl = ''
     form.darkIcon = false
+    form.isPublic = props.isAdminMode ? (props.initialCategory !== '私密' && props.initialCategory !== '我的服务') : false
     showCategoryDropdown.value = false
     iconType.value = 'image'
     textIconForm.text = ''

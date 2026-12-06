@@ -6,7 +6,10 @@
 
 import {
   revokeSession,
+  revokeAllUserSessions,
+  authenticateRequest,
   extractTokenFromRequest,
+  buildClearSessionCookie,
   jsonResponse,
   corsOptionsResponse
 } from '../_middleware.js'
@@ -23,33 +26,48 @@ export async function onRequest(context) {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
+  const clearHeaders = {
+    'Set-Cookie': buildClearSessionCookie(request)
+  }
+
   try {
-    // 提取 token
+    let body = {}
+    try {
+      const text = await request.text()
+      if (text) body = JSON.parse(text)
+    } catch {
+      // 允许空请求体
+    }
+
+    if (body && body.all === true) {
+      const session = await authenticateRequest(request, env)
+      if (session) {
+        await revokeAllUserSessions(env, session.userId)
+        console.log(`✓ 用户 ${session.userId} 已全部设备登出`)
+      }
+      return jsonResponse({
+        success: true,
+        message: '已成功登出所有设备'
+      }, 200, clearHeaders)
+    }
+
+    // 提取 token（兼容 Bearer Token 和 HttpOnly Cookie）
     const token = extractTokenFromRequest(request)
-
-    if (!token) {
-      return jsonResponse({ error: '未提供认证令牌' }, 401)
+    if (token) {
+      const revoked = await revokeSession(env, token)
+      if (revoked) {
+        console.log('✓ 用户已登出')
+      }
     }
 
-    // 撤销会话
-    const revoked = await revokeSession(env, token)
-
-    if (revoked) {
-      console.log('✓ 用户已登出')
-      return jsonResponse({
-        success: true,
-        message: '已成功登出'
-      })
-    } else {
-      // 即使 token 不存在也返回成功（幂等性）
-      return jsonResponse({
-        success: true,
-        message: '已成功登出'
-      })
-    }
+    // 幂等返回并清除浏览器 Cookie
+    return jsonResponse({
+      success: true,
+      message: '已成功登出'
+    }, 200, clearHeaders)
 
   } catch (error) {
     console.error('登出错误:', error)
-    return jsonResponse({ error: '登出失败: ' + error.message }, 500)
+    return jsonResponse({ error: '登出失败: ' + error.message }, 500, clearHeaders)
   }
 }

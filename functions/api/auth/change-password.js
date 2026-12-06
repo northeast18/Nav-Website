@@ -8,7 +8,8 @@
 import {
   verifyPassword,
   hashPassword,
-  validateSession,
+  authenticateRequest,
+  buildSessionCookie,
   jsonResponse,
   corsOptionsResponse,
   getClientIp,
@@ -53,17 +54,11 @@ export async function onRequest(context) {
       }, 429)
     }
 
-    // 验证会话（需要已登录）
-    const authHeader = request.headers.get('Authorization')
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: '未授权，请先登录' }, 401)
-    }
-
-    const token = authHeader.substring(7)
-    const session = await validateSession(env, token)
+    // 验证会话（兼容 HttpOnly Cookie 与 Bearer Token）
+    const session = await authenticateRequest(request, env)
 
     if (!session) {
-      return jsonResponse({ error: '会话已过期，请重新登录' }, 401)
+      return jsonResponse({ error: '会话已过期，请先登录' }, 401)
     }
 
     // 查询用户当前密码哈希
@@ -112,6 +107,8 @@ export async function onRequest(context) {
       token: newToken,
       userId: user.id,
       username: user.username
+    }, 200, {
+      'Set-Cookie': buildSessionCookie(newToken, 30 * 86400, request)
     })
 
   } catch (error) {

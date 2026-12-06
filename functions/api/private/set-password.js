@@ -4,7 +4,7 @@
 
 import {
   hashPassword,
-  validateSession,
+  authenticateRequest,
   jsonResponse,
   corsOptionsResponse,
   getClientIp,
@@ -33,13 +33,7 @@ export async function onRequest(context) {
     }, 429)
   }
 
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '请先登录账号' }, 401)
-  }
-
-  const token = authHeader.substring(7)
-  const session = await validateSession(env, token)
+  const session = await authenticateRequest(request, env)
 
   if (!session) {
     return jsonResponse({ error: '登录会话已失效，请重新登录' }, 401)

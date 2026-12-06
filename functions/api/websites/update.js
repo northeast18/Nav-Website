@@ -1,10 +1,8 @@
 import {
-  getClientIp,
-  checkRateLimit,
-  recordFailedAttempt,
-  clearFailedAttempts,
-  getAdminPassword,
-  authenticateRequest
+  authorizeWriteRequest,
+  isSafeHttpUrl,
+  jsonResponse,
+  corsOptionsResponse
 } from '../_middleware.js'
 
 // 更新网站信息（支持管理员更新公共底座 / 用户更新私有卡片或个性化覆盖公共卡片）
@@ -13,45 +11,24 @@ export async function onRequest(context) {
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'PUT, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-      }
-    })
+    return corsOptionsResponse(['PUT', 'OPTIONS'])
   }
 
   if (request.method !== 'PUT') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
   }
 
-  // 鉴权检查 (兼容 Admin 密码和 User Token)
-  const authHeader = request.headers.get('Authorization')
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return jsonResponse({ error: '需要登录或提供管理员密码' }, 401)
+  // 统一写操作鉴权（包含防暴破限流、Admin 密码校验和 Cookie/Bearer 会话）
+  const auth = await authorizeWriteRequest(request, env, {
+    allowUser: true,
+    allowAdmin: true,
+    rateLimitAction: 'admin'
+  })
+  if (!auth.authorized) {
+    return auth.response
   }
 
-  const token = authHeader.replace('Bearer ', '')
-  const clientIp = getClientIp(request)
-
-  let isAdmin = false
-  let currentUser = null
-
-  const correctAdminPassword = await getAdminPassword(env)
-  if (token === correctAdminPassword) {
-    isAdmin = true
-  } else {
-    currentUser = await authenticateRequest(request, env)
-  }
-
-  if (!isAdmin && !currentUser) {
-    await recordFailedAttempt(env, clientIp, 'admin')
-    return jsonResponse({ error: '未授权：会话已过期或管理员密码错误' }, 401)
-  }
-
-  // 鉴权成功，清除失败记录
-  await clearFailedAttempts(env, clientIp, 'admin')
+  const { isAdmin, currentUser } = auth
 
   // 验证数据
   const data = await request.json()
@@ -64,9 +41,28 @@ export async function onRequest(context) {
     return jsonResponse({ error: '缺少必填字段: name, url' }, 400)
   }
 
+  if (!isSafeHttpUrl(data.url)) {
+    return jsonResponse({ error: '网站链接必须为合法的 http:// 或 https:// 地址' }, 400)
+  }
+
+  if (data.lanUrl && !isSafeHttpUrl(data.lanUrl)) {
+    return jsonResponse({ error: '内网链接必须为合法的 http:// 或 https:// 地址' }, 400)
+  }
+
+  if (
+    data.iconUrl &&
+    !data.iconUrl.startsWith('/') &&
+    !data.iconUrl.startsWith('text:') &&
+    !isSafeHttpUrl(data.iconUrl)
+  ) {
+    return jsonResponse({ error: '图标链接格式不安全或不受支持' }, 400)
+  }
+
   try {
-    // 检查网站是否存在
-    const existing = await env.DB.prepare('SELECT id, name, user_id, is_public FROM websites WHERE id = ?')
+    // 查询完整网站字段（用于校验归属权及覆盖默认值）
+    const existing = await env.DB.prepare(
+      'SELECT id, name, url, category, desc, icon_url, lan_url, dark_icon, user_id, is_public FROM websites WHERE id = ?'
+    )
       .bind(data.id)
       .first()
 
@@ -74,18 +70,24 @@ export async function onRequest(context) {
       return jsonResponse({ error: '网站不存在' }, 404)
     }
 
-    // 1. 管理员操作：直接修改底层 websites 表（影响所有未个性化该条目的用户的公共底座）
+    // 1. 管理员操作：直接修改底层 websites 表
     if (isAdmin) {
       const updates = []
       const values = []
 
+      const targetCategory = data.category !== undefined ? data.category : existing.category
       if (data.name !== undefined) { updates.push('name = ?'); values.push(data.name) }
-      if (data.url !== undefined) { updates.push('url = ?'); values.push(data.url) }
+      if (data.url !== undefined) { updates.push('url = ?'); values.push(data.url.trim()) }
       if (data.category !== undefined) { updates.push('category = ?'); values.push(data.category) }
       if (data.desc !== undefined) { updates.push('desc = ?'); values.push(data.desc) }
       if (data.iconUrl !== undefined) { updates.push('icon_url = ?'); values.push(data.iconUrl) }
-      if (data.lanUrl !== undefined) { updates.push('lan_url = ?'); values.push(data.lanUrl) }
+      if (data.lanUrl !== undefined) { updates.push('lan_url = ?'); values.push(data.lanUrl ? data.lanUrl.trim() : '') }
       if (data.darkIcon !== undefined) { updates.push('dark_icon = ?'); values.push(data.darkIcon ? 1 : 0) }
+      if (data.isPublic !== undefined) {
+        const nextPublic = (targetCategory === '私密' || targetCategory === '我的服务') ? 0 : (data.isPublic ? 1 : 0)
+        updates.push('is_public = ?')
+        values.push(nextPublic)
+      }
 
       updates.push('updated_at = datetime("now", "localtime")')
       values.push(data.id)
@@ -99,7 +101,7 @@ export async function onRequest(context) {
       })
     }
 
-    // 2. 个人用户登录操作（无需任何二次密码）
+    // 2. 个人用户登录操作
     const isUserOwnCard = currentUser && existing.user_id === currentUser.id
 
     if (isUserOwnCard) {
@@ -108,11 +110,11 @@ export async function onRequest(context) {
       const values = []
 
       if (data.name !== undefined) { updates.push('name = ?'); values.push(data.name) }
-      if (data.url !== undefined) { updates.push('url = ?'); values.push(data.url) }
+      if (data.url !== undefined) { updates.push('url = ?'); values.push(data.url.trim()) }
       if (data.category !== undefined) { updates.push('category = ?'); values.push(data.category) }
       if (data.desc !== undefined) { updates.push('desc = ?'); values.push(data.desc) }
       if (data.iconUrl !== undefined) { updates.push('icon_url = ?'); values.push(data.iconUrl) }
-      if (data.lanUrl !== undefined) { updates.push('lan_url = ?'); values.push(data.lanUrl) }
+      if (data.lanUrl !== undefined) { updates.push('lan_url = ?'); values.push(data.lanUrl ? data.lanUrl.trim() : '') }
       if (data.darkIcon !== undefined) { updates.push('dark_icon = ?'); values.push(data.darkIcon ? 1 : 0) }
 
       updates.push('updated_at = datetime("now", "localtime")')
@@ -127,6 +129,11 @@ export async function onRequest(context) {
         message: `私有网站 "${data.name}" 已更新`
       })
     } else {
+      // 防 IDOR 越权：非本人卡片必须是允许公开可见的公共底座卡片
+      if (existing.is_public !== 1 || existing.category === '私密' || existing.category === '我的服务') {
+        return jsonResponse({ error: '网站不存在' }, 404)
+      }
+
       // 2.2 修改公共网站：不改变公共底座，只记录为当前登录账号的个性化覆盖 (user_website_overrides)
       try {
         await env.DB.prepare(`
@@ -147,11 +154,11 @@ export async function onRequest(context) {
           currentUser.id,
           data.id,
           data.name,
-          data.url,
+          data.url.trim(),
           data.category || existing.category,
           data.desc !== undefined ? data.desc : (existing.desc || ''),
           data.iconUrl !== undefined ? data.iconUrl : (existing.icon_url || ''),
-          data.lanUrl !== undefined ? data.lanUrl : (existing.lan_url || ''),
+          data.lanUrl !== undefined ? (data.lanUrl ? data.lanUrl.trim() : '') : (existing.lan_url || ''),
           data.darkIcon !== undefined ? (data.darkIcon ? 1 : 0) : (existing.dark_icon || 0)
         ).run()
 
@@ -172,14 +179,4 @@ export async function onRequest(context) {
       message: error.message
     }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

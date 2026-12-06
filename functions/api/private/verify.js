@@ -4,8 +4,11 @@ import {
   recordFailedAttempt,
   clearFailedAttempts,
   getPrivatePassword,
-  validateSession,
-  verifyPassword
+  authenticateRequest,
+  verifyPassword,
+  timingSafeEqual,
+  jsonResponse,
+  corsOptionsResponse
 } from '../_middleware.js'
 
 // 私密分类密码验证 API
@@ -14,13 +17,7 @@ export async function onRequest(context) {
 
   // CORS
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type'
-      }
-    })
+    return corsOptionsResponse(['POST', 'OPTIONS'])
   }
 
   if (request.method !== 'POST') {
@@ -44,38 +41,34 @@ export async function onRequest(context) {
       }, 429)
     }
 
-    // 1. 优先使用用户会话验证专属私密密码
-    const authHeader = request.headers.get('Authorization')
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7)
-      try {
-        const session = await validateSession(env, token)
-        if (session) {
-          const user = await env.DB.prepare(
-            'SELECT id, username, private_password_hash FROM users WHERE id = ?'
-          ).bind(session.userId).first()
+    // 1. 优先使用用户会话验证专属私密密码（兼容 Cookie 与 Bearer Token）
+    try {
+      const session = await authenticateRequest(request, env)
+      if (session) {
+        const user = await env.DB.prepare(
+          'SELECT id, username, private_password_hash FROM users WHERE id = ?'
+        ).bind(session.userId).first()
 
-          if (user) {
-            if (!user.private_password_hash) {
-              return jsonResponse({
-                error: '当前账号尚未设置私密密码',
-                needSetup: true
-              }, 400)
-            }
+        if (user) {
+          if (!user.private_password_hash) {
+            return jsonResponse({
+              error: '当前账号尚未设置私密密码',
+              needSetup: true
+            }, 400)
+          }
 
-            const isValid = await verifyPassword(password, user.private_password_hash)
-            if (isValid) {
-              await clearFailedAttempts(env, clientIp, 'private')
-              return jsonResponse({ success: true, isUserPersonal: true })
-            } else {
-              await recordFailedAttempt(env, clientIp, 'private')
-              return jsonResponse({ error: '私密密码错误' }, 401)
-            }
+          const isValid = await verifyPassword(password, user.private_password_hash)
+          if (isValid) {
+            await clearFailedAttempts(env, clientIp, 'private')
+            return jsonResponse({ success: true, isUserPersonal: true })
+          } else {
+            await recordFailedAttempt(env, clientIp, 'private')
+            return jsonResponse({ error: '私密密码错误' }, 401)
           }
         }
-      } catch (e) {
-        console.warn('验证用户私密密码失败，降级回退:', e.message)
       }
+    } catch (e) {
+      console.warn('验证用户私密密码失败，降级回退:', e.message)
     }
 
     // 2. 未登录或会话不可用时，使用全局隐私密码
@@ -85,8 +78,8 @@ export async function onRequest(context) {
       return jsonResponse({ error: '服务器配置错误：密码未设置' }, 500)
     }
 
-    // 验证密码
-    if (password === correctPassword) {
+    // 验证密码（常量时间比较）
+    if (timingSafeEqual(password, correctPassword)) {
       await clearFailedAttempts(env, clientIp, 'private')
       return jsonResponse({ success: true, isGlobal: true })
     } else {
@@ -98,14 +91,4 @@ export async function onRequest(context) {
     console.error('密码验证失败:', error)
     return jsonResponse({ error: '服务器错误' }, 500)
   }
-}
-
-function jsonResponse(data, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*'
-    }
-  })
 }

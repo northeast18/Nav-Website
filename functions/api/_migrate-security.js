@@ -10,7 +10,11 @@
  * Header: Authorization: Bearer <admin_password>
  */
 
-import { jsonResponse, corsOptionsResponse } from './_middleware.js'
+import {
+  authorizeMaintenanceRequest,
+  jsonResponse,
+  corsOptionsResponse
+} from './_middleware.js'
 
 export async function onRequest(context) {
   const { request, env } = context
@@ -25,18 +29,10 @@ export async function onRequest(context) {
   }
 
   try {
-    // 验证管理员密码
-    const authHeader = request.headers.get('Authorization')
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return jsonResponse({ error: '未授权' }, 401)
-    }
-
-    const adminPassword = authHeader.substring(7)
-
-    // 验证管理员密码（从环境变量获取）
-    // 注意：需要在 wrangler.toml 中配置 ADMIN_PASSWORD 环境变量
-    if (env.ADMIN_PASSWORD && adminPassword !== env.ADMIN_PASSWORD) {
-      return jsonResponse({ error: '管理员密码错误' }, 401)
+    // 运维鉴权（支持 SETUP_TOKEN 或 ADMIN_PASSWORD，未配置密钥时 Fail-Closed）
+    const auth = await authorizeMaintenanceRequest(request, env)
+    if (!auth.authorized) {
+      return auth.response
     }
 
     const changes = []

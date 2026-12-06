@@ -11,7 +11,12 @@ import {
   hashPassword,
   createSession,
   jsonResponse,
-  corsOptionsResponse
+  corsOptionsResponse,
+  getClientIp,
+  checkRateLimit,
+  recordFailedAttempt,
+  clearFailedAttempts,
+  buildSessionCookie
 } from '../_middleware.js'
 
 export async function onRequest(context) {
@@ -24,6 +29,21 @@ export async function onRequest(context) {
 
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'Method not allowed' }, 405)
+  }
+
+  // 检查是否关闭新用户注册
+  if (String(env.ALLOW_REGISTRATION || '').toLowerCase() === 'false') {
+    return jsonResponse({ error: '当前站点已关闭新用户注册' }, 403)
+  }
+
+  // 注册限流（15分钟最多10次）
+  const clientIp = getClientIp(request)
+  const isLocked = await checkRateLimit(env, clientIp, 'register')
+  if (isLocked) {
+    return jsonResponse({
+      error: '注册操作过于频繁，请15分钟后再试',
+      locked: true
+    }, 429)
   }
 
   try {
@@ -48,6 +68,7 @@ export async function onRequest(context) {
     ).bind(username).first()
 
     if (existingUser) {
+      await recordFailedAttempt(env, clientIp, 'register', 10, 15)
       return jsonResponse({ error: '用户名已存在' }, 409)
     }
 
@@ -64,6 +85,8 @@ export async function onRequest(context) {
       return jsonResponse({ error: '注册失败' }, 500)
     }
 
+    await clearFailedAttempts(env, clientIp, 'register')
+
     const userId = result.meta.last_row_id
 
     // 创建会话（30 天有效）
@@ -75,6 +98,8 @@ export async function onRequest(context) {
       token: token,
       userId: userId,
       username: username
+    }, 200, {
+      'Set-Cookie': buildSessionCookie(token, 30 * 86400, request)
     })
 
   } catch (error) {
