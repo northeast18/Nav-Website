@@ -23,7 +23,7 @@ export function parseCategoryPath(categoryName) {
 /**
  * 将已排序的分类列表聚合为两级分类树
  * @param {Array<{category: string, isPublic?: boolean, items: Array}>} sortedNavItems
- * @returns {Array<{ group: string, hasChildren: boolean, categories: Array }>}
+ * @returns {Array<{ group: string, hasChildren: boolean, rootCategory: object|null, subCategories: Array, totalCount: number, isAllPrivate: boolean, categories: Array }>}
  */
 export function buildCategoryTree(sortedNavItems = []) {
   const groupMap = new Map()
@@ -35,6 +35,10 @@ export function buildCategoryTree(sortedNavItems = []) {
       groupMap.set(parsed.group, {
         group: parsed.group,
         hasChildren: false,
+        rootCategory: null,
+        subCategories: [],
+        totalCount: 0,
+        isAllPrivate: false,
         categories: []
       })
     }
@@ -50,7 +54,11 @@ export function buildCategoryTree(sortedNavItems = []) {
 
   const tree = []
   for (const node of groupMap.values()) {
-    node.hasChildren = node.categories.length > 1 || node.categories.some(c => c.hasSub)
+    node.rootCategory = node.categories.find(c => !c.hasSub) || null
+    node.subCategories = node.categories.filter(c => c.hasSub)
+    node.totalCount = node.categories.reduce((sum, c) => sum + c.items.length, 0)
+    node.isAllPrivate = node.group === '私密' || node.categories.every(c => c.isPublic === false)
+    node.hasChildren = node.subCategories.length > 0
     tree.push(node)
   }
   return tree

@@ -13,7 +13,7 @@
     <div class="relative z-10 flex-1 flex flex-col items-center py-4 sm:py-8 px-2 sm:px-4">
       
       <!-- 1. 顶部导航栏 -->
-      <header class="w-full max-w-6xl mb-4 sm:mb-6 z-20 relative">
+      <header class="w-full max-w-6xl mb-4 sm:mb-6 z-[45] relative">
         <TopBar
           :is-edit-mode="isCategoryEditModeActive"
           :sync-status="syncStatus"
@@ -54,37 +54,47 @@
           </button>
         </div>
 
-        <!-- 顶部导航模式：一级分组 / 编辑态平铺分类 -->
-        <nav v-if="themeSettings.layout !== 'sidebar'" class="flex flex-col items-center gap-1.5 px-1">
-          <div class="flex flex-wrap justify-center gap-1 sm:gap-1.5 pb-1">
+        <!-- 顶部导航模式：CF-Navs 风格一级分组（分割下拉按钮 + 悬浮二级菜单） / 编辑态平铺分类 -->
+        <nav v-if="themeSettings.layout !== 'sidebar'" ref="topNavShellRef" class="top-nav-shell w-full" aria-label="分类导航">
+          <div class="top-nav-track">
             <!-- 常用按钮 -->
-            <button
-              @click="selectTopCategory('frequent')"
-              class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md"
-              :class="activeCategory === 'frequent'
-                ? 'bg-primary border-primary text-white shadow-lg shadow-primary/30 scale-105'
-                : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10 text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30'"
+            <div
+              class="top-nav-group"
+              :class="{ 'is-active': activeCategory === 'frequent' }"
             >
-              常用
-            </button>
+              <button
+                type="button"
+                @click="selectTopCategory('frequent')"
+                class="top-nav-item"
+                :aria-current="activeCategory === 'frequent' ? 'page' : undefined"
+              >
+                <span>常用</span>
+                <small class="top-nav-count">{{ frequentCount }}</small>
+              </button>
+            </div>
 
             <!-- 我的收藏按钮 -->
-            <button
-              @click="selectTopCategory('favorites')"
-              class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md flex items-center gap-0.5"
-              :class="activeCategory === 'favorites'
-                ? 'bg-gradient-to-r from-primary-to to-primary border-primary-to text-white shadow-lg shadow-primary/30 scale-105'
-                : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10 text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30'"
+            <div
+              class="top-nav-group"
+              :class="{ 'is-active': activeCategory === 'favorites' }"
             >
-              <svg class="w-3 h-3" :class="activeCategory === 'favorites' ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-              </svg>
-              我的收藏
-            </button>
+              <button
+                type="button"
+                @click="selectTopCategory('favorites')"
+                class="top-nav-item"
+                :aria-current="activeCategory === 'favorites' ? 'page' : undefined"
+              >
+                <svg class="w-3.5 h-3.5 flex-shrink-0" :class="activeCategory === 'favorites' ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+                </svg>
+                <span>我的收藏</span>
+                <small v-if="favoritesCount > 0" class="top-nav-count">{{ favoritesCount }}</small>
+              </button>
+            </div>
 
             <!-- 分类编辑模式：平铺展示所有分类并支持拖拽排序/重命名/删除 -->
             <template v-if="isCategoryEditModeActive">
-              <button
+              <div
                 v-for="(item, index) in sortedNavItems"
                 :key="item.category"
                 draggable="true"
@@ -95,124 +105,144 @@
                 @dragleave="onCategoryDragLeave"
                 @drop="onCategoryDrop($event, index)"
                 @click="handleCategoryClick(item)"
-                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap relative"
-                style="cursor: grab; transition: all 0.2s;"
+                class="top-nav-group px-2.5 gap-1 cursor-grab"
                 :class="[
                   activeCategory === item.category
-                    ? (item.category === '私密' ? 'bg-gradient-to-r from-red-600 to-orange-600 border-red-500' : 'bg-primary border-primary')
-                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10',
-                  activeCategory === item.category
-                    ? 'text-white shadow-lg scale-105 ' + (item.category === '私密' ? 'shadow-red-500/30' : 'shadow-primary/30')
-                    : 'text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30',
+                    ? (item.category === '私密' ? 'is-private-active' : 'is-active')
+                    : 'border-[var(--nav-item-border)] bg-[var(--nav-item-bg)]',
                   draggingCategoryIndex === index ? 'opacity-30 scale-95' : ''
                 ]"
               >
-                <svg class="w-2.5 h-2.5 mr-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg class="w-3 h-3 opacity-60 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8h16M4 16h16" />
                 </svg>
                 <svg v-if="item.category === '私密' || item.isPublic === false" class="w-3 h-3 flex-shrink-0" :class="activeCategory === item.category ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
-                <span>{{ item.category }}</span>
+                <span class="text-[13px] font-medium whitespace-nowrap">{{ item.category }}</span>
 
                 <button
+                  type="button"
                   @click.stop="editCategory(item.category)"
                   @mousedown.stop
-                  class="ml-1 p-0.5 rounded-full hover:bg-white/20 transition-colors"
+                  class="ml-0.5 p-1 rounded hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
                   title="重命名分类"
-                  style="pointer-events: auto; cursor: pointer;"
                 >
-                  <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
                 </button>
                 <button
+                  type="button"
                   @click.stop="deleteCategory(item.category)"
                   @mousedown.stop
-                  class="ml-0.5 p-0.5 rounded-full hover:bg-red-500/30 transition-colors text-red-400"
+                  class="p-1 rounded hover:bg-red-500/25 transition-colors text-red-400"
                   title="删除分类"
-                  style="pointer-events: auto; cursor: pointer;"
                 >
-                  <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
-              </button>
+              </div>
 
               <!-- 新建分类按钮 -->
               <button
+                type="button"
                 @click="createNewCategory"
-                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-0.5 whitespace-nowrap border-dashed border-green-500/50 text-green-400 hover:bg-green-500/20 hover:border-green-500"
+                class="top-nav-group px-3 gap-1 border-dashed border-emerald-500/50 text-emerald-500 dark:text-emerald-400 hover:bg-emerald-500/15 text-[13px] font-medium whitespace-nowrap cursor-pointer"
               >
-                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
                 </svg>
                 <span>新建</span>
               </button>
             </template>
 
-            <!-- 常规模式：支持两级分类聚合 + 跨分类卡片拖拽投放 -->
+            <!-- 常规模式：显示一级标题 + 数量徽标，有子分类时带分割下拉按钮 -->
             <template v-else>
-              <button
+              <div
                 v-for="groupNode in categoryTree"
                 :key="groupNode.group"
-                @click="handleGroupClick(groupNode)"
-                @dragover.prevent="onCategoryDropTargetOver($event, groupNode.categories[0].category)"
-                @dragleave="dragOverCategoryTarget = ''"
-                @drop="onCardDropToCategory($event, groupNode.categories[0].category)"
-                class="px-2 sm:px-3 py-1 sm:py-1 rounded-full text-[10px] sm:text-xs font-medium transition-all duration-300 border backdrop-blur-md inline-flex items-center justify-center gap-1 whitespace-nowrap relative"
+                class="top-nav-group"
                 :class="[
                   isGroupActive(groupNode)
-                    ? (groupNode.group === '私密' ? 'bg-gradient-to-r from-red-600 to-orange-600 border-red-500 text-white shadow-lg shadow-red-500/30 scale-105' : 'bg-primary border-primary text-white shadow-lg shadow-primary/30 scale-105')
-                    : 'bg-black/5 dark:bg-white/5 border-black/5 dark:border-white/10 text-gray-600 dark:text-gray-400 hover:bg-black/10 dark:hover:bg-white/10 hover:text-gray-900 dark:hover:text-white hover:border-black/20 dark:hover:border-white/30',
-                  dragOverCategoryTarget === groupNode.categories[0].category ? 'ring-2 ring-cyan-400 scale-105' : ''
+                    ? (groupNode.group === '私密' ? 'is-private-active' : 'is-active')
+                    : '',
+                  openTopSubmenuGroup === groupNode.group ? 'is-open' : '',
+                  dragOverCategoryTarget === getGroupDropTarget(groupNode) ? 'ring-2 ring-cyan-400' : ''
                 ]"
               >
-                <svg v-if="groupNode.group === '私密' || groupNode.categories.every(c => c.isPublic === false)" class="w-3 h-3 flex-shrink-0" :class="isGroupActive(groupNode) ? 'fill-current' : 'fill-none'" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-                <span>{{ groupNode.group }}</span>
-                <svg v-if="groupNode.hasChildren" class="w-2.5 h-2.5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-            </template>
-          </div>
+                <button
+                  type="button"
+                  @click="handleGroupClick(groupNode)"
+                  @dragover.prevent="onCategoryDropTargetOver($event, getGroupDropTarget(groupNode))"
+                  @dragleave="dragOverCategoryTarget = ''"
+                  @drop="onCardDropToCategory($event, getGroupDropTarget(groupNode))"
+                  class="top-nav-item"
+                  :aria-current="isGroupActive(groupNode) ? 'page' : undefined"
+                >
+                  <svg
+                    v-if="groupNode.isAllPrivate"
+                    class="w-3.5 h-3.5 flex-shrink-0"
+                    :class="isGroupActive(groupNode) ? 'fill-current' : 'fill-none'"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                  <span>{{ groupNode.group }}</span>
+                  <small class="top-nav-count">{{ getGroupBadgeCount(groupNode) }}</small>
+                </button>
 
-          <!-- 二级子分类展开条（当当前选中的一级分组包含子分类时显示） -->
-          <div
-            v-if="!isCategoryEditModeActive && activeGroupNode && activeGroupNode.hasChildren"
-            class="flex flex-wrap justify-center gap-1 sm:gap-1.5 px-2 py-1 rounded-2xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/10 backdrop-blur-md"
-          >
-            <button
-              @click="activeCategory = `__group__:${activeGroupNode.group}`"
-              class="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs transition-all"
-              :class="activeCategory === `__group__:${activeGroupNode.group}`
-                ? 'bg-primary/90 text-white font-medium shadow-sm'
-                : 'text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
-            >
-              全部 ({{ activeGroupNode.group }})
-            </button>
-            <button
-              v-for="subCat in activeGroupNode.categories"
-              :key="subCat.category"
-              @click="handleCategoryClick(subCat)"
-              @dragover.prevent="onCategoryDropTargetOver($event, subCat.category)"
-              @dragleave="dragOverCategoryTarget = ''"
-              @drop="onCardDropToCategory($event, subCat.category)"
-              class="px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs transition-all inline-flex items-center gap-1"
-              :class="[
-                activeCategory === subCat.category
-                  ? 'bg-primary/90 text-white font-medium shadow-sm'
-                  : 'text-gray-600 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10',
-                dragOverCategoryTarget === subCat.category ? 'ring-2 ring-cyan-400' : ''
-              ]"
-            >
-              <svg v-if="subCat.isPublic === false" class="w-2.5 h-2.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              <span>{{ subCat.subLabel }}</span>
-            </button>
+                <!-- 分割下拉按钮（仅当存在二级子分类时展示） -->
+                <button
+                  v-if="groupNode.hasChildren"
+                  type="button"
+                  class="top-nav-toggle"
+                  :aria-expanded="openTopSubmenuGroup === groupNode.group"
+                  :aria-label="`${openTopSubmenuGroup === groupNode.group ? '收起' : '展开'} ${groupNode.group} 子分类`"
+                  @click.stop="toggleTopSubmenu(groupNode, $event)"
+                >
+                  <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+                  </svg>
+                </button>
+
+                <!-- 悬浮二级子分类弹窗 -->
+                <div
+                  v-if="groupNode.hasChildren && openTopSubmenuGroup === groupNode.group"
+                  class="top-nav-submenu custom-scrollbar"
+                  :class="{ 'align-right': topSubmenuAlignRight }"
+                  role="menu"
+                  :aria-label="`${groupNode.group} 子分类`"
+                >
+                  <button
+                    v-for="subCat in groupNode.subCategories"
+                    :key="subCat.category"
+                    type="button"
+                    role="menuitem"
+                    @click="handleSubCategoryClick(subCat)"
+                    @dragover.prevent="onCategoryDropTargetOver($event, subCat.category)"
+                    @dragleave="dragOverCategoryTarget = ''"
+                    @drop="onCardDropToCategory($event, subCat.category)"
+                    class="top-nav-submenu-item"
+                    :class="[
+                      activeCategory === subCat.category ? 'is-active' : '',
+                      dragOverCategoryTarget === subCat.category ? 'ring-2 ring-cyan-400' : ''
+                    ]"
+                  >
+                    <span class="flex items-center gap-1.5 min-w-0">
+                      <svg v-if="subCat.isPublic === false" class="w-3 h-3 text-amber-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                      </svg>
+                      <span class="truncate">{{ subCat.subLabel }}</span>
+                    </span>
+                    <small class="top-nav-count flex-shrink-0">{{ subCat.items.length }}</small>
+                  </button>
+                </div>
+              </div>
+            </template>
           </div>
         </nav>
       </header>
@@ -232,17 +262,19 @@
           </div>
           <button
             @click="selectTopCategory('frequent')"
-            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 transition-all"
+            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center justify-between gap-2 transition-all"
             :class="activeCategory === 'frequent' ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
           >
             <span>常用</span>
+            <small class="text-[11px] opacity-65">{{ frequentCount }}</small>
           </button>
           <button
             @click="selectTopCategory('favorites')"
-            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center gap-2 transition-all"
+            class="w-full px-3 py-2 rounded-xl text-xs font-medium text-left flex items-center justify-between gap-2 transition-all"
             :class="activeCategory === 'favorites' ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
           >
             <span>我的收藏</span>
+            <small v-if="favoritesCount > 0" class="text-[11px] opacity-65">{{ favoritesCount }}</small>
           </button>
 
           <div class="pt-1 border-t border-black/5 dark:border-white/10 space-y-1">
@@ -251,13 +283,13 @@
               <div
                 v-if="!groupNode.hasChildren"
                 @click="handleCategoryClick(groupNode.categories[0])"
-                @dragover.prevent="onCategoryDropTargetOver($event, groupNode.categories[0].category)"
+                @dragover.prevent="onCategoryDropTargetOver($event, getGroupDropTarget(groupNode))"
                 @dragleave="dragOverCategoryTarget = ''"
-                @drop="onCardDropToCategory($event, groupNode.categories[0].category)"
+                @drop="onCardDropToCategory($event, getGroupDropTarget(groupNode))"
                 class="w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between gap-1 cursor-pointer transition-all"
                 :class="[
                   activeCategory === groupNode.categories[0].category ? 'bg-primary text-white shadow-md' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10',
-                  dragOverCategoryTarget === groupNode.categories[0].category ? 'ring-2 ring-cyan-400' : ''
+                  dragOverCategoryTarget === getGroupDropTarget(groupNode) ? 'ring-2 ring-cyan-400' : ''
                 ]"
               >
                 <span class="truncate">{{ groupNode.group }}</span>
@@ -265,6 +297,7 @@
                   <button @click.stop="editCategory(groupNode.categories[0].category)" class="hover:text-cyan-300" title="重命名">✎</button>
                   <button @click.stop="deleteCategory(groupNode.categories[0].category)" class="hover:text-red-400" title="删除">✕</button>
                 </span>
+                <small v-else class="text-[11px] opacity-65 flex-shrink-0">{{ getGroupBadgeCount(groupNode) }}</small>
               </div>
 
               <!-- 含二级子分类的可折叠分组 -->
@@ -275,19 +308,22 @@
                   :class="isGroupActive(groupNode) ? 'bg-primary/20 text-primary dark:text-white' : 'text-gray-700 dark:text-gray-300 hover:bg-black/5 dark:hover:bg-white/10'"
                 >
                   <span class="truncate">{{ groupNode.group }}</span>
-                  <svg
-                    class="w-3.5 h-3.5 transition-transform flex-shrink-0"
-                    :class="expandedGroups.has(groupNode.group) ? 'rotate-180' : ''"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
-                  </svg>
+                  <span class="flex items-center gap-1.5 flex-shrink-0">
+                    <small class="text-[11px] font-normal opacity-65">{{ getGroupBadgeCount(groupNode) }}</small>
+                    <svg
+                      class="w-3.5 h-3.5 transition-transform"
+                      :class="expandedGroups.has(groupNode.group) ? 'rotate-180' : ''"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </span>
                 </button>
                 <div v-if="expandedGroups.has(groupNode.group)" class="pl-3 space-y-0.5">
                   <div
-                    v-for="subCat in groupNode.categories"
+                    v-for="subCat in groupNode.subCategories"
                     :key="subCat.category"
                     @click="handleCategoryClick(subCat)"
                     @dragover.prevent="onCategoryDropTargetOver($event, subCat.category)"
@@ -304,6 +340,7 @@
                       <button @click.stop="editCategory(subCat.category)" class="hover:text-cyan-300" title="重命名">✎</button>
                       <button @click.stop="deleteCategory(subCat.category)" class="hover:text-red-400" title="删除">✕</button>
                     </span>
+                    <small v-else class="text-[11px] opacity-65 flex-shrink-0">{{ subCat.items.length }}</small>
                   </div>
                 </div>
               </template>
@@ -331,16 +368,21 @@
               <span class="font-bold text-sm text-gray-900 dark:text-white truncate">{{ themeSettings.siteTitle || '我的私人导航' }}</span>
               <button @click="showMobileSidebar = false" class="p-1 text-gray-400 hover:text-white">✕</button>
             </div>
-            <button @click="selectTopCategory('frequent'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left" :class="activeCategory === 'frequent' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">常用</button>
-            <button @click="selectTopCategory('favorites'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left" :class="activeCategory === 'favorites' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">我的收藏</button>
+            <button @click="selectTopCategory('frequent'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left flex items-center justify-between" :class="activeCategory === 'frequent' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'"><span>常用</span><small class="opacity-65">{{ frequentCount }}</small></button>
+            <button @click="selectTopCategory('favorites'); showMobileSidebar = false" class="w-full px-3 py-2 rounded-xl text-xs text-left flex items-center justify-between" :class="activeCategory === 'favorites' ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'"><span>我的收藏</span><small v-if="favoritesCount > 0" class="opacity-65">{{ favoritesCount }}</small></button>
             <div v-for="groupNode in categoryTree" :key="groupNode.group" class="space-y-0.5 pt-1">
-              <div v-if="!groupNode.hasChildren" @click="handleCategoryClick(groupNode.categories[0]); showMobileSidebar = false" class="px-3 py-2 rounded-xl text-xs cursor-pointer" :class="activeCategory === groupNode.categories[0].category ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">
-                {{ groupNode.group }}
+              <div v-if="!groupNode.hasChildren" @click="handleCategoryClick(groupNode.categories[0]); showMobileSidebar = false" class="px-3 py-2 rounded-xl text-xs cursor-pointer flex items-center justify-between" :class="activeCategory === groupNode.categories[0].category ? 'bg-primary text-white' : 'text-gray-700 dark:text-gray-300'">
+                <span>{{ groupNode.group }}</span>
+                <small class="opacity-65">{{ getGroupBadgeCount(groupNode) }}</small>
               </div>
               <template v-else>
-                <div class="px-3 py-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400">{{ groupNode.group }}</div>
-                <div v-for="subCat in groupNode.categories" :key="subCat.category" @click="handleCategoryClick(subCat); showMobileSidebar = false" class="pl-5 pr-3 py-1.5 rounded-lg text-xs cursor-pointer" :class="activeCategory === subCat.category ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300'">
-                  {{ subCat.subLabel }}
+                <div @click="toggleSidebarGroup(groupNode); showMobileSidebar = false" class="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer flex items-center justify-between" :class="isGroupActive(groupNode) ? 'bg-primary/20 text-primary dark:text-white' : 'text-gray-500 dark:text-gray-400'">
+                  <span>{{ groupNode.group }}</span>
+                  <small class="font-normal opacity-65">{{ getGroupBadgeCount(groupNode) }}</small>
+                </div>
+                <div v-for="subCat in groupNode.subCategories" :key="subCat.category" @click="handleCategoryClick(subCat); showMobileSidebar = false" class="pl-5 pr-3 py-1.5 rounded-lg text-xs cursor-pointer flex items-center justify-between" :class="activeCategory === subCat.category ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300'">
+                  <span>{{ subCat.subLabel }}</span>
+                  <small class="opacity-65">{{ subCat.items.length }}</small>
                 </div>
               </template>
             </div>
@@ -1186,7 +1228,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch, nextTick, reactive } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, reactive } from 'vue'
 import draggable from 'vuedraggable'
 // ✅ 引入搜索引擎和友情链接
 import { fetchNavItems, fetchFriendLinks, searchEngines } from './data'
@@ -1662,6 +1704,7 @@ const handleFileUpload = async (event) => {
 
 // 切换分类编辑模式
 const toggleCategoryEditMode = () => {
+  closeTopSubmenu()
   isCategoryEditModeActive.value = !isCategoryEditModeActive.value
   if (!isCategoryEditModeActive.value) {
     // 退出编辑模式时保存顺序
@@ -2006,18 +2049,90 @@ const onCategoryDrop = (event, targetIndex) => {
   console.log(`✓ 已将「${draggedItem}」从位置 ${fromIndex} 移动到位置 ${targetIndex}`)
 }
 
-// 两级分类树结构
+// 两级分类树结构与顶部下拉导航状态
 const categoryTree = computed(() => buildCategoryTree(sortedNavItems.value))
+const openTopSubmenuGroup = ref('')
+const topSubmenuAlignRight = ref(false)
+const topNavShellRef = ref(null)
 
-const activeGroupNode = computed(() => {
-  if (activeCategory.value.startsWith('__group__:')) {
-    const groupName = activeCategory.value.slice('__group__:'.length)
-    return categoryTree.value.find(g => g.group === groupName) || null
+const closeTopSubmenu = () => {
+  openTopSubmenuGroup.value = ''
+}
+
+const toggleTopSubmenu = (groupNode, event) => {
+  if (openTopSubmenuGroup.value === groupNode.group) {
+    closeTopSubmenu()
+    return
   }
-  return categoryTree.value.find(g => g.categories.some(c => c.category === activeCategory.value)) || null
+  const groupEl = event?.currentTarget?.closest?.('.top-nav-group')
+  if (groupEl && typeof window !== 'undefined') {
+    const rect = groupEl.getBoundingClientRect()
+    topSubmenuAlignRight.value = rect.left + 220 > window.innerWidth - 16
+  } else {
+    topSubmenuAlignRight.value = false
+  }
+  openTopSubmenuGroup.value = groupNode.group
+}
+
+const handleTopNavOutsideClick = (event) => {
+  if (!openTopSubmenuGroup.value) return
+  if (event?.target?.closest?.('.top-nav-submenu, .top-nav-toggle')) return
+  closeTopSubmenu()
+}
+
+const handleTopNavKeydown = (event) => {
+  if (event.key === 'Escape' && openTopSubmenuGroup.value) {
+    closeTopSubmenu()
+  }
+}
+
+const getVisibleAllowedCategories = () => {
+  return isLoggedIn.value
+    ? navItems.value
+    : navItems.value.filter(c => c.category !== '我的服务' && c.category !== '私密')
+}
+
+const frequentCount = computed(() => {
+  const seenUrls = new Set()
+  const blacklist = customOrder.value._frequentBlacklist || []
+  let total = 0
+  for (const cat of getVisibleAllowedCategories()) {
+    for (const item of cat.items || []) {
+      if (!seenUrls.has(item.url)) {
+        seenUrls.add(item.url)
+        if (!blacklist.includes(item.url)) {
+          total++
+        }
+      }
+    }
+  }
+  const limit = Number(themeSettings.value.frequentLimit) || 16
+  return Math.min(total, limit)
 })
 
+const favoritesCount = computed(() => {
+  let count = 0
+  for (const cat of getVisibleAllowedCategories()) {
+    for (const item of cat.items || []) {
+      if (isFavorite(item)) count++
+    }
+  }
+  return count
+})
+
+const getGroupBadgeCount = (groupNode) => {
+  if (groupNode.rootCategory && groupNode.rootCategory.items.length > 0) {
+    return groupNode.rootCategory.items.length
+  }
+  return groupNode.totalCount
+}
+
+const getGroupDropTarget = (groupNode) => {
+  return groupNode.rootCategory ? groupNode.rootCategory.category : groupNode.categories[0].category
+}
+
 const selectTopCategory = (cat) => {
+  closeTopSubmenu()
   activeCategory.value = cat
 }
 
@@ -2027,11 +2142,19 @@ const isGroupActive = (groupNode) => {
 }
 
 const handleGroupClick = (groupNode) => {
+  closeTopSubmenu()
   if (!groupNode.hasChildren) {
     handleCategoryClick(groupNode.categories[0])
+  } else if (groupNode.rootCategory && (groupNode.rootCategory.items.length > 0 || groupNode.rootCategory.category === '私密')) {
+    handleCategoryClick(groupNode.rootCategory)
   } else {
     activeCategory.value = `__group__:${groupNode.group}`
   }
+}
+
+const handleSubCategoryClick = (subCat) => {
+  closeTopSubmenu()
+  handleCategoryClick(subCat)
 }
 
 const toggleSidebarGroup = (groupNode) => {
@@ -2042,7 +2165,11 @@ const toggleSidebarGroup = (groupNode) => {
     next.add(groupNode.group)
   }
   expandedGroups.value = next
-  activeCategory.value = `__group__:${groupNode.group}`
+  if (groupNode.rootCategory && (groupNode.rootCategory.items.length > 0 || groupNode.rootCategory.category === '私密')) {
+    handleCategoryClick(groupNode.rootCategory)
+  } else {
+    activeCategory.value = `__group__:${groupNode.group}`
+  }
 }
 
 // 跨分类拖拽卡片辅助
@@ -2511,6 +2638,14 @@ onMounted(async () => {
       }
     }
   }
+
+  document.addEventListener('click', handleTopNavOutsideClick)
+  document.addEventListener('keydown', handleTopNavKeydown)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleTopNavOutsideClick)
+  document.removeEventListener('keydown', handleTopNavKeydown)
 })
 
 // 记录点击

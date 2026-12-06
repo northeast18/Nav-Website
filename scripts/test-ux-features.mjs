@@ -337,14 +337,35 @@ async function runTests() {
     const tree = buildCategoryTree([
       { category: '开发/文档', isPublic: true, items: [{ id: 1, name: 'MDN', url: 'https://developer.mozilla.org' }] },
       { category: '开发/工具', isPublic: true, items: [{ id: 2, name: 'GitHub', url: 'https://github.com' }] },
-      { category: '娱乐', isPublic: true, items: [{ id: 3, name: 'Bilibili', url: 'https://bilibili.com' }] }
+      { category: '资源', isPublic: true, items: [{ id: 3, name: 'Linux.do', url: 'https://linux.do' }, { id: 4, name: 'V2EX', url: 'https://v2ex.com' }] },
+      { category: '资源/常用', isPublic: false, items: [{ id: 5, name: 'Cloudflare', url: 'https://dash.cloudflare.com' }] },
+      { category: '娱乐', isPublic: true, items: [{ id: 6, name: 'Bilibili', url: 'https://bilibili.com' }] }
     ])
-    assert.equal(tree.length, 2)
+    assert.equal(tree.length, 3)
+
+    // 纯子分类分组（无直接根分类）
     assert.equal(tree[0].group, '开发')
     assert.equal(tree[0].hasChildren, true)
-    assert.equal(tree[0].categories.length, 2)
-    assert.equal(tree[1].group, '娱乐')
-    assert.equal(tree[1].hasChildren, false)
+    assert.equal(tree[0].rootCategory, null)
+    assert.equal(tree[0].subCategories.length, 2)
+    assert.equal(tree[0].totalCount, 2)
+    assert.equal(tree[0].isAllPrivate, false)
+
+    // 混合分组：同时存在 "资源" 与 "资源/常用"，子分类列表中绝不重复 "资源"
+    assert.equal(tree[1].group, '资源')
+    assert.equal(tree[1].hasChildren, true)
+    assert.equal(tree[1].rootCategory?.category, '资源')
+    assert.equal(tree[1].rootCategory?.items.length, 2)
+    assert.deepEqual(tree[1].subCategories.map(c => c.category), ['资源/常用'])
+    assert.equal(tree[1].totalCount, 3)
+    assert.equal(tree[1].isAllPrivate, false)
+
+    // 扁平无子分类
+    assert.equal(tree[2].group, '娱乐')
+    assert.equal(tree[2].hasChildren, false)
+    assert.equal(tree[2].rootCategory?.category, '娱乐')
+    assert.equal(tree[2].subCategories.length, 0)
+    assert.equal(tree[2].totalCount, 1)
 
     // 标准备份导出 & 解析
     const payload = buildBackupPayload(

@@ -207,6 +207,54 @@ const applyTheme = () => {
 
   const activePreset = s.themePreset ? THEME_PRESET_MAP[s.themePreset] : null
 
+  const applyNavSurfaceVars = ({ isFlat = false, cardHex = '', accentHex = '' } = {}) => {
+    if (isFlat) {
+      root.style.setProperty('--nav-blur', '0px')
+      root.style.setProperty('--nav-surface', hexToRgba(cardHex, 0.92))
+      root.style.setProperty('--nav-surface-strong', hexToRgba(cardHex, 0.98))
+      root.style.setProperty('--nav-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.1)')
+      root.style.setProperty('--nav-shadow', isDark ? '0 8px 24px rgba(0, 0, 0, 0.28)' : '0 6px 20px rgba(15, 23, 42, 0.08)')
+      root.style.setProperty('--nav-item-bg', hexToRgba(cardHex, isDark ? 0.55 : 0.72))
+      root.style.setProperty('--nav-item-hover-bg', hexToRgba(accentHex, isDark ? 0.16 : 0.1))
+      root.style.setProperty('--nav-item-active-bg', hexToRgba(accentHex, isDark ? 0.24 : 0.14))
+      root.style.setProperty('--nav-item-border', isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.1)')
+      root.style.setProperty('--nav-item-active-border', hexToRgba(accentHex, isDark ? 0.45 : 0.3))
+      root.style.setProperty('--nav-text', 'var(--text-primary)')
+      root.style.setProperty('--nav-muted', 'var(--text-secondary)')
+      root.style.setProperty('--nav-active-text', isDark ? '#ffffff' : accentHex)
+      return
+    }
+
+    root.style.setProperty('--nav-blur', '16px')
+    if (isDark) {
+      root.style.setProperty('--nav-surface', 'rgba(15, 23, 42, 0.68)')
+      root.style.setProperty('--nav-surface-strong', 'rgba(15, 23, 42, 0.95)')
+      root.style.setProperty('--nav-border', 'rgba(148, 163, 184, 0.2)')
+      root.style.setProperty('--nav-shadow', '0 8px 24px rgba(0, 0, 0, 0.28)')
+      root.style.setProperty('--nav-item-bg', 'rgba(30, 41, 59, 0.52)')
+      root.style.setProperty('--nav-item-hover-bg', 'rgba(51, 65, 85, 0.68)')
+      root.style.setProperty('--nav-item-active-bg', 'rgba(var(--primary-from) / 0.22)')
+      root.style.setProperty('--nav-item-border', 'rgba(148, 163, 184, 0.22)')
+      root.style.setProperty('--nav-item-active-border', 'rgba(var(--primary-from) / 0.48)')
+      root.style.setProperty('--nav-text', 'var(--text-primary)')
+      root.style.setProperty('--nav-muted', 'var(--text-secondary)')
+      root.style.setProperty('--nav-active-text', '#ffffff')
+    } else {
+      root.style.setProperty('--nav-surface', 'rgba(255, 255, 255, 0.62)')
+      root.style.setProperty('--nav-surface-strong', 'rgba(255, 255, 255, 0.94)')
+      root.style.setProperty('--nav-border', 'rgba(255, 255, 255, 0.58)')
+      root.style.setProperty('--nav-shadow', '0 6px 20px rgba(15, 23, 42, 0.08)')
+      root.style.setProperty('--nav-item-bg', 'rgba(255, 255, 255, 0.58)')
+      root.style.setProperty('--nav-item-hover-bg', 'rgba(255, 255, 255, 0.84)')
+      root.style.setProperty('--nav-item-active-bg', 'rgba(255, 255, 255, 0.88)')
+      root.style.setProperty('--nav-item-border', 'rgba(148, 163, 184, 0.28)')
+      root.style.setProperty('--nav-item-active-border', 'rgba(var(--primary-from) / 0.35)')
+      root.style.setProperty('--nav-text', 'var(--text-primary)')
+      root.style.setProperty('--nav-muted', 'var(--text-secondary)')
+      root.style.setProperty('--nav-active-text', 'rgb(var(--primary-from))')
+    }
+  }
+
   if (activePreset) {
     // 2A. 22 套精选主题（多层径向光晕毛玻璃 / 纸感莫兰迪）
     const bgConfig = isDark ? activePreset.dark : activePreset.light
@@ -227,6 +275,12 @@ const applyTheme = () => {
     root.style.setProperty('--text-primary', isDark ? activePreset.darkCardTitleColor : activePreset.lightCardTitleColor)
     root.style.setProperty('--text-secondary', isDark ? activePreset.darkCardDescriptionColor : activePreset.lightCardDescriptionColor)
     root.style.setProperty('--page-overlay', bgConfig.mask > 0 ? hexToRgba(bgConfig.maskColor, bgConfig.mask) : 'transparent')
+
+    applyNavSurfaceVars({
+      isFlat: activePreset.surface === 'flat',
+      cardHex,
+      accentHex
+    })
   } else {
     // 2B. 经典单色 / 自定义主题色
     let fromColor, toColor
@@ -277,6 +331,8 @@ const applyTheme = () => {
     root.style.setProperty('--text-primary', isDark ? '#f8fafc' : '#1e293b')
     root.style.setProperty('--text-secondary', isDark ? '#94a3b8' : '#64748b')
     root.style.setProperty('--page-overlay', isDark ? 'rgba(0, 0, 0, 0.1)' : 'rgba(0, 0, 0, 0.03)')
+
+    applyNavSurfaceVars({ isFlat: false })
   }
 
   // 3. 设置背景图片
