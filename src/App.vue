@@ -55,7 +55,7 @@
         </div>
 
         <!-- 顶部导航模式：CF-Navs 风格紧凑单行横向滚动栏（分割下拉按钮 + 外置防裁剪悬浮二级菜单） / 编辑态平铺分类 -->
-        <nav v-if="themeSettings.layout !== 'sidebar'" ref="topNavShellRef" class="top-nav-shell w-full" aria-label="分类导航">
+        <nav v-if="themeSettings.layout !== 'sidebar'" ref="topNavShellRef" class="top-nav-shell w-fit max-w-full mx-auto" aria-label="分类导航">
           <button
             v-if="!isCategoryEditModeActive && canScrollNavLeft"
             type="button"
